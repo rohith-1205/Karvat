@@ -1,13 +1,9 @@
 package karvat.app.ui
 
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,120 +23,64 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import karvat.app.camera.CameraConfigStore
 import karvat.app.camera.CameraController
 import karvat.app.pose.MediaPipePoseEngine
 import karvat.app.ui.theme.AmberAccent
 import karvat.app.ui.theme.CoralAlert
+import karvat.app.ui.theme.DarkInk
 import karvat.app.ui.theme.DeepTeal
 import karvat.app.ui.theme.Mint
 import karvat.core.Config
-import karvat.core.model.Landmark
 import karvat.core.model.PoseFrame
+import karvat.core.model.Posture
+import karvat.core.model.Quality
+import karvat.core.posture.CameraConfig
+import karvat.core.posture.Features
+import karvat.core.posture.PostureEvaluation
+import karvat.core.posture.PosturePipeline
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /** Entry point for Pose Debug: handles camera permission explanation before opening the live view. */
 @Composable
-fun DebugPoseRoute(onBack: () -> Unit) {
-    val context = LocalContext.current
-    var hasPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED
-        )
-    }
-    var permissionDenied by remember { mutableStateOf(false) }
-
-    val launcher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasPermission = granted
-        permissionDenied = !granted
-    }
-
-    if (hasPermission) {
-        DebugPoseScreen(onBack = onBack)
-    } else {
-        CameraPermissionScreen(
-            denied = permissionDenied,
-            onRequestPermission = { launcher.launch(Manifest.permission.CAMERA) },
-            onBack = onBack
-        )
-    }
-}
-
-@Composable
-private fun CameraPermissionScreen(
-    denied: Boolean,
-    onRequestPermission: () -> Unit,
+fun DebugPoseRoute(
+    configStore: CameraConfigStore,
     onBack: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .safeDrawingPadding()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(
-            text = "Camera access",
-            style = MaterialTheme.typography.displaySmall,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = "Karvat uses the camera only on this phone. Nothing is recorded or uploaded.",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        if (denied) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = "Camera permission was denied. You can grant it below or enable it in Android Settings.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = CoralAlert
-            )
-        }
-        Spacer(modifier = Modifier.height(28.dp))
-        Button(
-            onClick = onRequestPermission,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(text = if (denied) "Try again" else "Allow camera")
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-        OutlinedButton(
-            onClick = onBack,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(text = "Back")
-        }
+    CameraAccessGate(onBack = onBack) {
+        DebugPoseScreen(configStore = configStore, onBack = onBack)
     }
 }
 
-/** Full-screen live camera preview with skeleton overlay, HUD card, and debug controls. */
+/** Full-screen live camera preview with skeleton, bed ROI, live posture card, and tuning features. */
 @Composable
-fun DebugPoseScreen(onBack: () -> Unit) {
+fun DebugPoseScreen(
+    configStore: CameraConfigStore,
+    onBack: () -> Unit
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
 
     // Keep the screen awake while debugging at the bedside.
     DisposableEffect(view) {
@@ -149,15 +89,19 @@ fun DebugPoseScreen(onBack: () -> Unit) {
         onDispose { view.keepScreenOn = previous }
     }
 
+    val savedConfig by configStore.configFlow.collectAsState(initial = CameraConfig())
     var useGpu by remember { mutableStateOf(false) }
-    var extraRotation by remember { mutableIntStateOf(0) }
     var sampleIntervalMs by remember { mutableLongStateOf(Config.SAMPLE_MS_DEMO) }
     var latestFrame by remember { mutableStateOf<PoseFrame?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
+    var showFeatures by remember { mutableStateOf(false) }
     val recentInferenceMs = remember { mutableStateListOf<Int>() }
 
     val poseEngine = remember(useGpu) { MediaPipePoseEngine(context, useGpu = useGpu) }
-    val cameraController = remember(poseEngine) { CameraController(context, poseEngine) }
+    val cameraController = remember(poseEngine, configStore) {
+        CameraController(context, poseEngine, configStore)
+    }
+    val posturePipeline = remember { PosturePipeline() }
     val previewView = remember {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
@@ -172,7 +116,6 @@ fun DebugPoseScreen(onBack: () -> Unit) {
                 recentInferenceMs.removeAt(0)
             }
         }
-        cameraController.setExtraRotationDegrees(extraRotation)
         cameraController.setSampleIntervalMs(sampleIntervalMs)
         cameraController.bind(lifecycleOwner, previewView) { error ->
             cameraError = error
@@ -183,15 +126,25 @@ fun DebugPoseScreen(onBack: () -> Unit) {
         }
     }
 
+    val evaluation = remember(latestFrame, savedConfig) {
+        latestFrame?.let { frame -> posturePipeline.evaluate(frame, savedConfig) }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         AndroidView(
             factory = { previewView },
             modifier = Modifier.fillMaxSize()
         )
 
+        BedRoiOverlay(
+            bedRoi = savedConfig.bedRoi,
+            extraRotationDegrees = savedConfig.extraRotationDeg,
+            modifier = Modifier.fillMaxSize()
+        )
+
         PoseSkeletonOverlay(
             poses = latestFrame?.poses.orEmpty(),
-            extraRotationDegrees = extraRotation,
+            extraRotationDegrees = savedConfig.extraRotationDeg,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -202,23 +155,28 @@ fun DebugPoseScreen(onBack: () -> Unit) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            HudCard(
-                frame = latestFrame,
-                medianInferenceMs = medianOf(recentInferenceMs),
-                backend = latestFrame?.backend ?: poseEngine.backend,
-                sampleIntervalMs = sampleIntervalMs,
-                extraRotation = extraRotation,
-                cameraError = cameraError
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LivePostureCard(
+                    evaluation = evaluation,
+                    frame = latestFrame,
+                    medianInferenceMs = medianOf(recentInferenceMs),
+                    backend = latestFrame?.backend ?: poseEngine.backend,
+                    sampleIntervalMs = sampleIntervalMs,
+                    savedConfig = savedConfig,
+                    cameraError = cameraError
+                )
+
+                CollapsibleFeaturePanel(
+                    features = evaluation?.features,
+                    expanded = showFeatures,
+                    onToggle = { showFeatures = !showFeatures }
+                )
+            }
 
             ControlBar(
-                extraRotation = extraRotation,
                 useGpu = useGpu,
                 sampleIntervalMs = sampleIntervalMs,
-                onRotate = {
-                    extraRotation = (extraRotation + 90) % 360
-                    cameraController.setExtraRotationDegrees(extraRotation)
-                },
+                reportLeftRight = savedConfig.reportLeftRight,
                 onToggleBackend = { useGpu = !useGpu },
                 onToggleSampleRate = {
                     sampleIntervalMs = if (sampleIntervalMs == Config.SAMPLE_MS_DEMO) {
@@ -228,6 +186,11 @@ fun DebugPoseScreen(onBack: () -> Unit) {
                     }
                     cameraController.setSampleIntervalMs(sampleIntervalMs)
                 },
+                onToggleLeftRight = {
+                    scope.launch {
+                        configStore.save(savedConfig.copy(reportLeftRight = !savedConfig.reportLeftRight))
+                    }
+                },
                 onBack = onBack
             )
         }
@@ -235,22 +198,26 @@ fun DebugPoseScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun HudCard(
+private fun LivePostureCard(
+    evaluation: PostureEvaluation?,
     frame: PoseFrame?,
     medianInferenceMs: Int,
     backend: String,
     sampleIntervalMs: Long,
-    extraRotation: Int,
+    savedConfig: CameraConfig,
     cameraError: String?
 ) {
-    val poses = frame?.poses.orEmpty()
-    val torsoVisibility = poses.firstOrNull()?.let { meanTorsoVisibility(it) }
+    val obs = evaluation?.observation
+    val posture = obs?.posture ?: Posture.NO_PERSON
+    val quality = obs?.quality ?: Quality.NO_PERSON
+    val confidencePct = ((obs?.confidence ?: 0f) * 100f).roundToInt()
+    val accent = postureColor(posture)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = DeepTeal.copy(alpha = 0.88f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        shape = RoundedCornerShape(18.dp),
+        color = DeepTeal.copy(alpha = 0.90f),
+        border = BorderStroke(2.dp, accent)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -258,30 +225,46 @@ private fun HudCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Backend: $backend",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Mint,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Poses: ${poses.size}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold
-                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = accent
+                ) {
+                    Text(
+                        text = posture.name,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = DarkInk,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "$confidencePct%",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = accent,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Quality: ${quality.name}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
-            Spacer(modifier = Modifier.height(6.dp))
+
+            Spacer(modifier = Modifier.height(10.dp))
+
             Text(
-                text = "Inference: ${frame?.inferenceMs ?: 0} ms (median30: $medianInferenceMs ms)",
+                text = "$backend · ${frame?.inferenceMs ?: 0} ms (med30: $medianInferenceMs ms) · Poses: ${frame?.poses?.size ?: 0}",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "Shoulders+Hips vis: ${torsoVisibility?.let { "%.2f".format(it) } ?: "--"} · Sample: ${sampleIntervalMs} ms · Rot: ${extraRotation}°",
-                style = MaterialTheme.typography.bodyLarge,
+                text = "Sample: ${sampleIntervalMs} ms · Rot: ${savedConfig.extraRotationDeg}° · L/R: ${if (savedConfig.reportLeftRight) "ON" else "OFF"}",
+                style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
             if (cameraError != null) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
@@ -295,13 +278,89 @@ private fun HudCard(
 }
 
 @Composable
+private fun CollapsibleFeaturePanel(
+    features: Features?,
+    expanded: Boolean,
+    onToggle: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = DeepTeal.copy(alpha = 0.88f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggle),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (expanded) "Features (12) ▴" else "Features (12) ▾",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Mint,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = features?.let { "f1=${"%.2f".format(it.shoulderWidth)} · torso=${"%.2f".format(it.torsoLen)}" }
+                        ?: "No person features",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(modifier = Modifier.padding(top = 8.dp)) {
+                    val values = features?.toArray()
+                    val pairs = FEATURE_LABELS.mapIndexed { index, name ->
+                        val formatted = values?.let { "%.3f".format(it[index]) } ?: "--"
+                        "f${index + 1} $name" to formatted
+                    }
+                    pairs.chunked(2).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            rowItems.forEach { (label, value) ->
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = value,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                            }
+                            if (rowItems.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ControlBar(
-    extraRotation: Int,
     useGpu: Boolean,
     sampleIntervalMs: Long,
-    onRotate: () -> Unit,
+    reportLeftRight: Boolean,
     onToggleBackend: () -> Unit,
     onToggleSampleRate: () -> Unit,
+    onToggleLeftRight: () -> Unit,
     onBack: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -310,16 +369,22 @@ private fun ControlBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Button(
-                onClick = onRotate,
+                onClick = onToggleLeftRight,
                 modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(containerColor = AmberAccent)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (reportLeftRight) Mint else AmberAccent,
+                    contentColor = DarkInk
+                )
             ) {
-                Text("Rotate 90° ($extraRotation°)")
+                Text(if (reportLeftRight) "L/R: ON" else "L/R: OFF")
             }
             Button(
                 onClick = onToggleBackend,
                 modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(containerColor = Mint)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Mint,
+                    contentColor = DarkInk
+                )
             ) {
                 Text(if (useGpu) "GPU" else "CPU")
             }
@@ -344,71 +409,23 @@ private fun ControlBar(
     }
 }
 
-@Composable
-private fun PoseSkeletonOverlay(
-    poses: List<List<Landmark>>,
-    extraRotationDegrees: Int,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        poses.forEachIndexed { poseIndex, landmarks ->
-            val strokeWidth = if (poseIndex == 0) 8f else 4f
-            val jointRadius = if (poseIndex == 0) 11f else 7f
-
-            POSE_CONNECTIONS.forEach { (startIdx, endIdx) ->
-                if (startIdx < landmarks.size && endIdx < landmarks.size) {
-                    val start = unrotatePoint(landmarks[startIdx].x, landmarks[startIdx].y, extraRotationDegrees)
-                    val end = unrotatePoint(landmarks[endIdx].x, landmarks[endIdx].y, extraRotationDegrees)
-                    drawLine(
-                        color = Color.White.copy(alpha = if (poseIndex == 0) 0.9f else 0.6f),
-                        start = Offset(start.first * size.width, start.second * size.height),
-                        end = Offset(end.first * size.width, end.second * size.height),
-                        strokeWidth = strokeWidth
-                    )
-                }
-            }
-
-            landmarks.forEach { lm ->
-                val point = unrotatePoint(lm.x, lm.y, extraRotationDegrees)
-                drawCircle(
-                    color = visibilityColor(lm.visibility),
-                    radius = jointRadius,
-                    center = Offset(point.first * size.width, point.second * size.height)
-                )
-            }
-        }
-    }
-}
-
-private fun visibilityColor(visibility: Float): Color = when {
-    visibility > 0.7f -> Mint
-    visibility >= 0.5f -> AmberAccent
-    else -> CoralAlert
-}
-
-private fun unrotatePoint(x: Float, y: Float, extraRotationDegrees: Int): Pair<Float, Float> =
-    when (((extraRotationDegrees % 360) + 360) % 360) {
-        90 -> y to (1f - x)
-        180 -> (1f - x) to (1f - y)
-        270 -> (1f - y) to x
-        else -> x to y
-    }
-
-private fun meanTorsoVisibility(landmarks: List<Landmark>): Float? {
-    val indices = listOf(11, 12, 23, 24)
-    if (landmarks.size <= 24) return null
-    return indices.map { landmarks[it].visibility }.average().toFloat()
-}
-
 private fun medianOf(values: List<Int>): Int {
     if (values.isEmpty()) return 0
     val sorted = values.sorted()
     return sorted[sorted.size / 2]
 }
 
-private val POSE_CONNECTIONS = listOf(
-    11 to 12, 11 to 13, 13 to 15, 12 to 14, 14 to 16,
-    11 to 23, 12 to 24, 23 to 24,
-    23 to 25, 25 to 27, 24 to 26, 26 to 28,
-    27 to 29, 29 to 31, 28 to 30, 30 to 32
+private val FEATURE_LABELS = listOf(
+    "shWidth",
+    "hipWidth",
+    "noseOff",
+    "earVis",
+    "eyeVis",
+    "shVis",
+    "hipVis",
+    "shOrd",
+    "hipOrd",
+    "coreVis",
+    "faceVis",
+    "angle°"
 )

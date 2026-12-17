@@ -18,6 +18,12 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import karvat.app.pose.PoseEngine
 import karvat.core.Config
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -25,11 +31,14 @@ import java.util.concurrent.atomic.AtomicInteger
 /** Binds CameraX Preview + ImageAnalysis and forwards throttled, rotated frames to [PoseEngine]. */
 class CameraController(
     private val context: Context,
-    private val poseEngine: PoseEngine
+    private val poseEngine: PoseEngine,
+    private val configStore: CameraConfigStore? = null
 ) {
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val throttler = FrameThrottler(Config.SAMPLE_MS_DEMO)
     private val extraRotationDegrees = AtomicInteger(0)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var configJob: Job? = null
     private var cameraProvider: ProcessCameraProvider? = null
 
     fun setSampleIntervalMs(intervalMs: Long) {
@@ -37,7 +46,7 @@ class CameraController(
     }
 
     fun setExtraRotationDegrees(degrees: Int) {
-        extraRotationDegrees.set(((degrees % 360) + 360) % 360)
+        extraRotationDegrees.set(CameraConfigStore.normalizeRotationDegrees(degrees))
     }
 
     fun bind(
@@ -45,6 +54,15 @@ class CameraController(
         previewView: PreviewView,
         onError: (String) -> Unit = {}
     ) {
+        if (configStore != null) {
+            configJob?.cancel()
+            configJob = scope.launch {
+                configStore.configFlow.collect { config ->
+                    extraRotationDegrees.set(CameraConfigStore.normalizeRotationDegrees(config.extraRotationDeg))
+                }
+            }
+        }
+
         val providerFuture = ProcessCameraProvider.getInstance(context)
         providerFuture.addListener(
             {
@@ -124,6 +142,9 @@ class CameraController(
     }
 
     fun release() {
+        configJob?.cancel()
+        configJob = null
+        scope.cancel()
         cameraProvider?.unbindAll()
         cameraProvider = null
         analysisExecutor.shutdown()

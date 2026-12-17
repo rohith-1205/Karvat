@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,8 +32,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import karvat.app.camera.CameraConfigStore
+import karvat.app.ui.CalibrateRoute
 import karvat.app.ui.DebugPoseRoute
+import karvat.app.ui.theme.DarkInk
 import karvat.app.ui.theme.KarvatTheme
+import karvat.app.ui.theme.Mint
+
+private enum class HomeScreenRoute {
+    HOME,
+    CALIBRATE,
+    POSE_DEBUG
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,18 +55,23 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             KarvatTheme {
-                var showPoseDebug by remember { mutableStateOf(false) }
-                if (showPoseDebug) {
-                    DebugPoseRoute(onBack = { showPoseDebug = false })
-                } else {
-                    KarvatHomePlaceholder(onOpenPoseDebug = { showPoseDebug = true })
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Button(
-                        onClick = onOpenPoseDebug,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(text = "Pose debug")
-                    }
+                val configStore = remember(applicationContext) {
+                    CameraConfigStore(applicationContext)
+                }
+                var route by remember { mutableStateOf(HomeScreenRoute.HOME) }
+                when (route) {
+                    HomeScreenRoute.HOME -> KarvatHomePlaceholder(
+                        onOpenCalibrate = { route = HomeScreenRoute.CALIBRATE },
+                        onOpenPoseDebug = { route = HomeScreenRoute.POSE_DEBUG }
+                    )
+                    HomeScreenRoute.CALIBRATE -> CalibrateRoute(
+                        configStore = configStore,
+                        onBack = { route = HomeScreenRoute.HOME }
+                    )
+                    HomeScreenRoute.POSE_DEBUG -> DebugPoseRoute(
+                        configStore = configStore,
+                        onBack = { route = HomeScreenRoute.HOME }
+                    )
                 }
             }
         }
@@ -64,6 +81,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun KarvatHomePlaceholder(
     modifier: Modifier = Modifier,
+    onOpenCalibrate: () -> Unit = {},
     onOpenPoseDebug: () -> Unit = {}
 ) {
     Scaffold(
@@ -134,6 +152,17 @@ fun KarvatHomePlaceholder(
                     }
                     Spacer(modifier = Modifier.height(16.dp))
                     Button(
+                        onClick = onOpenCalibrate,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Mint,
+                            contentColor = DarkInk
+                        )
+                    ) {
+                        Text(text = "Calibrate")
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
                         onClick = onOpenPoseDebug,
                         modifier = Modifier.fillMaxWidth()
                     ) {
