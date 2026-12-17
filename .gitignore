@@ -1,0 +1,23 @@
+# Gradle & Android build outputs
+.gradle/
+build/
+**/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local machine configuration & signing keys
+local.properties
+*.jks
+*.keystore
+*.p12
+
+# IDE files
+.idea/
+*.iml
+.vscode/
+
+# OS / miscellaneous
+.DS_Store
+Thumbs.db
+*.log
