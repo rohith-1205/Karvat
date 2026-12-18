@@ -14,9 +14,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -44,6 +48,13 @@ class MonitorSession(
     private val _events = MutableStateFlow<List<CareEvent>>(emptyList())
     val events: StateFlow<List<CareEvent>> = _events.asStateFlow()
 
+    private val _eventStream = MutableSharedFlow<CareEvent>(
+        replay = 0,
+        extraBufferCapacity = 64,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val eventStream: SharedFlow<CareEvent> = _eventStream.asSharedFlow()
+
     private val _latestObservation = MutableStateFlow<PostureObservation?>(null)
     val latestObservation: StateFlow<PostureObservation?> = _latestObservation.asStateFlow()
 
@@ -56,6 +67,7 @@ class MonitorSession(
             eventJob = scope.launch(context = Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
                 engine.events.collect { event ->
                     _events.value = _events.value + event
+                    _eventStream.tryEmit(event)
                 }
             }
         }

@@ -1,0 +1,14 @@
+<resources>
+    <!-- TODO: verify with a native speaker (all Hindi voice phrases below) -->
+    <string name="tts_due">%1$s को %2$s करवट बदलने का समय हो गया है।</string>
+    <string name="tts_confirm">लगता है %1$s अब %2$s करवट पर हैं। कृपया स्क्रीन पर पुष्टि करें।</string>
+    <string name="tts_recorded">करवट दर्ज हो गई। अगली करवट %1$s पर।</string>
+    <string name="tts_unclear">साफ दिखाई नहीं दे रहा है। कृपया %1$s की जांच करें।</string>
+    <string name="tts_snoozed">रिमाइंडर %1$d मिनट के लिए टाल दिया गया है।</string>
+
+    <!-- TODO: verify with a native speaker -->
+    <string name="tts_side_left">बाएँ</string>
+    <string name="tts_side_right">दाएँ</string>
+    <string name="tts_side_back">पीठ</string>
+    <string name="tts_side_other">दूसरी</string>
+</resources>

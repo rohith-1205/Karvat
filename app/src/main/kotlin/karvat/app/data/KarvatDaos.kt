@@ -1,0 +1,83 @@
+package karvat.app.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SessionDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(session: SessionEntity)
+
+    @Query("UPDATE session SET endedAt = :endedAt WHERE id = :sessionId")
+    suspend fun markEnded(sessionId: String, endedAt: Long)
+
+    @Query("UPDATE session SET poseBackend = :backend WHERE id = :sessionId")
+    suspend fun updateBackend(sessionId: String, backend: String)
+}
+
+@Dao
+interface CareEventDao {
+    @Insert
+    suspend fun insert(event: CareEventEntity): Long
+
+    @Query(
+        "SELECT * FROM care_event " +
+            "WHERE detectedAt >= :startMs AND detectedAt < :endMs " +
+            "ORDER BY detectedAt DESC, id DESC"
+    )
+    fun observeInRange(startMs: Long, endMs: Long): Flow<List<CareEventEntity>>
+
+    @Query(
+        "SELECT * FROM care_event " +
+            "WHERE type = 'TURN_RECORDED' AND evidence IN ('VERIFIED', 'CAREGIVER_ONLY') " +
+            "ORDER BY COALESCE(confirmedAt, detectedAt) DESC, id DESC LIMIT 1"
+    )
+    fun observeLatestResetTurn(): Flow<CareEventEntity?>
+}
+
+@Dao
+interface AlertDao {
+    @Insert
+    suspend fun insert(alert: AlertEntity): Long
+
+    @Query(
+        "UPDATE alert SET ackAt = :ackAt " +
+            "WHERE sessionId = :sessionId AND ackAt IS NULL"
+    )
+    suspend fun acknowledgeOpenForSession(sessionId: String, ackAt: Long)
+
+    @Query(
+        "UPDATE alert SET snoozedUntil = :snoozedUntil " +
+            "WHERE sessionId = :sessionId AND ackAt IS NULL"
+    )
+    suspend fun updateSnoozeForOpenAlerts(sessionId: String, snoozedUntil: Long)
+
+    @Query(
+        "SELECT * FROM alert " +
+            "WHERE firedAt >= :startMs AND firedAt < :endMs " +
+            "ORDER BY firedAt DESC, id DESC"
+    )
+    fun observeInRange(startMs: Long, endMs: Long): Flow<List<AlertEntity>>
+}
+
+@Dao
+interface ObservationMinuteDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(minute: ObservationMinuteEntity)
+
+    @Query(
+        "SELECT * FROM observation_minute " +
+            "WHERE minuteStart >= :startMs AND minuteStart < :endMs " +
+            "ORDER BY minuteStart DESC"
+    )
+    fun observeInRange(startMs: Long, endMs: Long): Flow<List<ObservationMinuteEntity>>
+}
+
+@Dao
+interface PerfSampleDao {
+    @Insert
+    suspend fun insert(sample: PerfSampleEntity): Long
+}

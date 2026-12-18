@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import karvat.app.care.MonitorViewModel
+import karvat.app.data.CareEventEntity
 import karvat.app.data.InputSourceMode
 import karvat.app.ui.theme.AmberAccent
 import karvat.app.ui.theme.CoralAlert
@@ -87,15 +88,24 @@ private const val NIGHT_DIM_DELAY_MS = 30_000L
 fun MonitorRoute(
     viewModel: MonitorViewModel,
     onOpenSettings: () -> Unit,
+    onOpenHistory: () -> Unit,
     onBackToSetup: () -> Unit
 ) {
     val sourceMode by viewModel.sourceMode.collectAsState()
     if (sourceMode == InputSourceMode.CAMERA) {
         CameraAccessGate(onBack = onBackToSetup) {
-            MonitorScreen(viewModel = viewModel, onOpenSettings = onOpenSettings)
+            MonitorScreen(
+                viewModel = viewModel,
+                onOpenSettings = onOpenSettings,
+                onOpenHistory = onOpenHistory
+            )
         }
     } else {
-        MonitorScreen(viewModel = viewModel, onOpenSettings = onOpenSettings)
+        MonitorScreen(
+            viewModel = viewModel,
+            onOpenSettings = onOpenSettings,
+            onOpenHistory = onOpenHistory
+        )
     }
 }
 
@@ -103,7 +113,8 @@ fun MonitorRoute(
 @Composable
 fun MonitorScreen(
     viewModel: MonitorViewModel,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenHistory: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -111,6 +122,7 @@ fun MonitorScreen(
 
     val careState by viewModel.careState.collectAsState()
     val events by viewModel.events.collectAsState()
+    val lastTurnFromDb by viewModel.lastTurnFromDb.collectAsState()
     val latestObservation by viewModel.latestObservation.collectAsState()
     val sourceMode by viewModel.sourceMode.collectAsState()
     val plan by viewModel.plan.collectAsState()
@@ -225,6 +237,7 @@ fun MonitorScreen(
                     stateType = careState.type,
                     patientAlias = plan?.patientAlias ?: "Patient",
                     showCameraActiveDot = sourceMode == InputSourceMode.CAMERA && isCameraActive,
+                    onOpenHistory = onOpenHistory,
                     onOpenSettings = onOpenSettings
                 )
 
@@ -259,6 +272,7 @@ fun MonitorScreen(
                 CountdownCard(
                     careState = careState,
                     events = events,
+                    lastTurnFromDb = lastTurnFromDb,
                     rotationOrder = rotationOrder,
                     nowMs = nowMs
                 )
@@ -317,6 +331,7 @@ private fun MonitorTopBar(
     stateType: CareStateType,
     patientAlias: String,
     showCameraActiveDot: Boolean,
+    onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -326,8 +341,13 @@ private fun MonitorTopBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             StateBadge(stateType = stateType)
-            OutlinedButton(onClick = onOpenSettings) {
-                Text("Settings")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onOpenHistory) {
+                    Text("History")
+                }
+                OutlinedButton(onClick = onOpenSettings) {
+                    Text("Settings")
+                }
             }
         }
 
@@ -548,6 +568,7 @@ private fun PostureStatusCard(
 private fun CountdownCard(
     careState: CareState,
     events: List<CareEvent>,
+    lastTurnFromDb: CareEventEntity?,
     rotationOrder: List<Posture>,
     nowMs: Long
 ) {
@@ -609,7 +630,7 @@ private fun CountdownCard(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = lastTurnSummary(careState, events),
+                text = lastTurnSummary(careState, events, lastTurnFromDb),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -973,7 +994,20 @@ fun formatClockTime(timeMs: Long): String {
     return formatter.format(Date(timeMs))
 }
 
-fun lastTurnSummary(careState: CareState, events: List<CareEvent>): String {
+fun lastTurnSummary(
+    careState: CareState,
+    events: List<CareEvent>,
+    lastTurnFromDb: CareEventEntity? = null
+): String {
+    if (lastTurnFromDb != null) {
+        val label = when (lastTurnFromDb.evidence) {
+            Evidence.VERIFIED.name -> "Verified"
+            Evidence.CAREGIVER_ONLY.name -> "Caregiver only"
+            else -> lastTurnFromDb.evidence ?: "Recorded"
+        }
+        val at = lastTurnFromDb.confirmedAt ?: lastTurnFromDb.detectedAt
+        return "Last turn at ${formatClockTime(at)} ($label)"
+    }
     if (careState.type == CareStateType.SETUP) {
         return "Last turn: --"
     }

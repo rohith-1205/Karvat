@@ -28,18 +28,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import karvat.app.data.InputSourceMode
 import karvat.app.debug.DebugSettingsButton
+import karvat.app.platform.VoiceAvailability
+import karvat.app.platform.VoiceLanguage
 import karvat.app.ui.theme.AmberAccent
+import karvat.app.ui.theme.CoralAlert
 import karvat.app.ui.theme.DarkInk
 import karvat.app.ui.theme.FakeBannerRed
 import karvat.app.ui.theme.Mint
 import karvat.core.model.CarePlan
 
-/** Bedside settings screen: input source switch, demo toggle, and setup links. */
+/** Bedside settings screen: input source switch, voice language, demo toggle, and setup links. */
 @Composable
 fun SettingsScreen(
     sourceMode: InputSourceMode,
     plan: CarePlan?,
+    voiceLanguage: VoiceLanguage,
+    voiceAvailability: VoiceAvailability,
     onSelectSource: (InputSourceMode) -> Unit,
+    onSelectVoiceLanguage: (VoiceLanguage) -> Unit,
     onToggleDemoMode: (Boolean) -> Unit,
     onOpenCarePlan: () -> Unit,
     onOpenCalibrate: () -> Unit,
@@ -121,6 +127,97 @@ fun SettingsScreen(
                             )
                         ) {
                             Text("Fake (testing)", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Voice prompts",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Mint,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VoiceLanguage.entries.forEach { lang ->
+                            val selected = voiceLanguage == lang
+                            val installed = voiceAvailability.isAvailable(lang)
+                            Button(
+                                onClick = { onSelectVoiceLanguage(lang) },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (selected) {
+                                        Mint
+                                    } else {
+                                        MaterialTheme.colorScheme.background
+                                    },
+                                    contentColor = if (selected) {
+                                        DarkInk
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(lang.label, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = when {
+                                            !voiceAvailability.initialized -> "..."
+                                            installed -> "Ready"
+                                            else -> "Missing"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (voiceAvailability.initialized &&
+                        voiceLanguage != VoiceLanguage.ENGLISH &&
+                        !voiceAvailability.isAvailable(voiceLanguage)
+                    ) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = AmberAccent.copy(alpha = 0.2f),
+                            border = BorderStroke(1.dp, AmberAccent)
+                        ) {
+                            Text(
+                                text = "${voiceLanguage.label} voice not installed on this phone — using English",
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = AmberAccent,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else if (voiceAvailability.initialized && !voiceAvailability.english) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = CoralAlert.copy(alpha = 0.2f),
+                            border = BorderStroke(1.dp, CoralAlert)
+                        ) {
+                            Text(
+                                text = "No TTS voice engine available on this phone.",
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = CoralAlert
+                            )
                         }
                     }
                 }

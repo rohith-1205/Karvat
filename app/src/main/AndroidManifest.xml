@@ -4,6 +4,8 @@
 
     <!-- Camera is used only for on-device pose estimation; frames are never saved. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Tactile turning reminders on the device vibrator (no network involved). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- Privacy guarantee: ensure no dependency can merge INTERNET permission. -->
     <uses-permission

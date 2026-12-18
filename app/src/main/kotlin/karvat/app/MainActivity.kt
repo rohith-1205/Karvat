@@ -26,11 +26,14 @@ import karvat.app.camera.CameraConfigStore
 import karvat.app.care.MonitorViewModel
 import karvat.app.data.AppPreferences
 import karvat.app.data.AppPreferencesStore
+import karvat.app.data.KarvatDb
+import karvat.app.data.KarvatRepository
 import karvat.app.debug.DebugDatasetRoute
 import karvat.app.ui.CalibrateRoute
 import karvat.app.ui.CarePlanScreen
 import karvat.app.ui.ConsentScreen
 import karvat.app.ui.DebugPoseRoute
+import karvat.app.ui.HistoryScreen
 import karvat.app.ui.MonitorRoute
 import karvat.app.ui.SettingsScreen
 import karvat.app.ui.theme.KarvatTheme
@@ -38,6 +41,7 @@ import kotlinx.coroutines.launch
 
 private enum class AppSubScreen {
     NONE,
+    HISTORY,
     SETTINGS,
     CARE_PLAN,
     CALIBRATE,
@@ -61,6 +65,9 @@ class MainActivity : ComponentActivity() {
                     },
                     configStore = remember(applicationContext) {
                         CameraConfigStore(applicationContext)
+                    },
+                    repository = remember(applicationContext) {
+                        KarvatRepository(KarvatDb.getInstance(applicationContext))
                     }
                 )
             }
@@ -71,7 +78,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun KarvatAppRoot(
     preferencesStore: AppPreferencesStore,
-    configStore: CameraConfigStore
+    configStore: CameraConfigStore,
+    repository: KarvatRepository
 ) {
     val scope = rememberCoroutineScope()
     val preferences by preferencesStore.preferencesFlow.collectAsState(initial = null)
@@ -126,7 +134,8 @@ private fun KarvatAppRoot(
             MainMonitorFlow(
                 prefs = prefs,
                 preferencesStore = preferencesStore,
-                configStore = configStore
+                configStore = configStore,
+                repository = repository
             )
         }
     }
@@ -136,7 +145,8 @@ private fun KarvatAppRoot(
 private fun MainMonitorFlow(
     prefs: AppPreferences,
     preferencesStore: AppPreferencesStore,
-    configStore: CameraConfigStore
+    configStore: CameraConfigStore,
+    repository: KarvatRepository
 ) {
     val scope = rememberCoroutineScope()
     val activity = LocalContext.current as ComponentActivity
@@ -144,9 +154,10 @@ private fun MainMonitorFlow(
     val monitorViewModel = remember(activity) {
         ViewModelProvider(
             activity,
-            MonitorViewModel.Factory(appContext, preferencesStore, configStore)
+            MonitorViewModel.Factory(appContext, preferencesStore, configStore, repository)
         )[MonitorViewModel::class.java]
     }
+    val voiceAvailability by monitorViewModel.voiceAvailability.collectAsState()
 
     var subScreen by remember { mutableStateOf(AppSubScreen.NONE) }
 
@@ -154,13 +165,23 @@ private fun MainMonitorFlow(
         AppSubScreen.NONE -> MonitorRoute(
             viewModel = monitorViewModel,
             onOpenSettings = { subScreen = AppSubScreen.SETTINGS },
+            onOpenHistory = { subScreen = AppSubScreen.HISTORY },
             onBackToSetup = { subScreen = AppSubScreen.SETTINGS }
+        )
+        AppSubScreen.HISTORY -> HistoryScreen(
+            repository = repository,
+            onBack = { subScreen = AppSubScreen.NONE }
         )
         AppSubScreen.SETTINGS -> SettingsScreen(
             sourceMode = prefs.sourceMode,
             plan = prefs.carePlan,
+            voiceLanguage = prefs.voiceLanguage,
+            voiceAvailability = voiceAvailability,
             onSelectSource = { mode ->
                 scope.launch { preferencesStore.setSourceMode(mode) }
+            },
+            onSelectVoiceLanguage = { language ->
+                scope.launch { preferencesStore.setVoiceLanguage(language) }
             },
             onToggleDemoMode = { enabled ->
                 scope.launch { preferencesStore.setDemoMode(enabled) }
