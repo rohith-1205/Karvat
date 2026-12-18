@@ -26,6 +26,7 @@ import karvat.app.camera.CameraConfigStore
 import karvat.app.care.MonitorViewModel
 import karvat.app.data.AppPreferences
 import karvat.app.data.AppPreferencesStore
+import karvat.app.debug.DebugDatasetRoute
 import karvat.app.ui.CalibrateRoute
 import karvat.app.ui.CarePlanScreen
 import karvat.app.ui.ConsentScreen
@@ -40,7 +41,8 @@ private enum class AppSubScreen {
     SETTINGS,
     CARE_PLAN,
     CALIBRATE,
-    POSE_DEBUG
+    POSE_DEBUG,
+    DATASET
 }
 
 class MainActivity : ComponentActivity() {
@@ -166,6 +168,7 @@ private fun MainMonitorFlow(
             onOpenCarePlan = { subScreen = AppSubScreen.CARE_PLAN },
             onOpenCalibrate = { subScreen = AppSubScreen.CALIBRATE },
             onOpenPoseDebug = { subScreen = AppSubScreen.POSE_DEBUG },
+            onOpenDataset = { subScreen = AppSubScreen.DATASET },
             onBack = { subScreen = AppSubScreen.NONE }
         )
         AppSubScreen.CARE_PLAN -> CarePlanScreen(
@@ -191,6 +194,10 @@ private fun MainMonitorFlow(
             }
         )
         AppSubScreen.POSE_DEBUG -> DebugPoseRoute(
+            configStore = configStore,
+            onBack = { subScreen = AppSubScreen.SETTINGS }
+        )
+        AppSubScreen.DATASET -> DebugDatasetRoute(
             configStore = configStore,
             onBack = { subScreen = AppSubScreen.SETTINGS }
         )

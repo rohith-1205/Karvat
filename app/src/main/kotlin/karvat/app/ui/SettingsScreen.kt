@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import karvat.app.data.InputSourceMode
+import karvat.app.debug.DebugSettingsButton
 import karvat.app.ui.theme.AmberAccent
 import karvat.app.ui.theme.DarkInk
 import karvat.app.ui.theme.FakeBannerRed
@@ -43,6 +44,7 @@ fun SettingsScreen(
     onOpenCarePlan: () -> Unit,
     onOpenCalibrate: () -> Unit,
     onOpenPoseDebug: () -> Unit,
+    onOpenDataset: () -> Unit = {},
     onBack: () -> Unit
 ) {
     Scaffold(
@@ -189,6 +191,8 @@ fun SettingsScreen(
             ) {
                 Text("Pose debug", style = MaterialTheme.typography.titleMedium)
             }
+
+            DebugSettingsButton(onOpenDataset = onOpenDataset)
 
             Spacer(modifier = Modifier.height(8.dp))
 

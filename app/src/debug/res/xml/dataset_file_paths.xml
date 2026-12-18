@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-files-path
+        name="datasets_external"
+        path="datasets/" />
+    <files-path
+        name="datasets_internal"
+        path="datasets/" />
+</paths>
