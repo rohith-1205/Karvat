@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -19,12 +20,41 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "1.0.0"
+    }
+
+    val localProps = Properties().apply {
+        val propsFile = rootProject.file("local.properties")
+        if (propsFile.exists()) {
+            propsFile.inputStream().use(::load)
+        }
+    }
+    fun signingProp(propKey: String, envKey: String): String? =
+        localProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
+            ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
+
+    val releaseStorePath = signingProp("karvat.keystore.path", "KARVAT_KEYSTORE_PATH")
+    val releaseStorePassword = signingProp("karvat.keystore.password", "KARVAT_KEYSTORE_PASSWORD")
+    val releaseKeyAlias = signingProp("karvat.key.alias", "KARVAT_KEY_ALIAS")
+    val releaseKeyPassword = signingProp("karvat.key.password", "KARVAT_KEY_PASSWORD")
+
+    signingConfigs {
+        create("release") {
+            if (releaseStorePath != null) {
+                storeFile = file(releaseStorePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            if (releaseStorePath != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
