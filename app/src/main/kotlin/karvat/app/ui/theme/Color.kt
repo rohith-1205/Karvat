@@ -14,8 +14,9 @@ val OnTealText = Color(0xFFF4F8F8)
 val OnTealMuted = Color(0xFFBBD0D3)
 val DarkInk = Color(0xFF0A1D20)
 
-val PostureTeal = Color(0xFF14B8A6)
-val PostureViolet = Color(0xFF8B5CF6)
-val PosturePink = Color(0xFFEC4899)
-val PostureSky = Color(0xFF38BDF8)
+val PostureTeal = Mint
+val PostureViolet = Color(0xFF6C5CE7)
+val PosturePink = Color(0xFFE8508F)
+val PostureSky = Color(0xFF2F86E8)
 val PostureGrey = Color(0xFF64748B)
+val FakeBannerRed = Color(0xFFD93829)

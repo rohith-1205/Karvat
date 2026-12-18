@@ -51,7 +51,7 @@ class CameraController(
 
     fun bind(
         lifecycleOwner: LifecycleOwner,
-        previewView: PreviewView,
+        previewView: PreviewView? = null,
         onError: (String) -> Unit = {}
     ) {
         if (configStore != null) {
@@ -69,10 +69,6 @@ class CameraController(
                 try {
                     val provider = providerFuture.get()
                     cameraProvider = provider
-
-                    val preview = Preview.Builder().build().also {
-                        it.surfaceProvider = previewView.surfaceProvider
-                    }
 
                     val resolutionSelector = ResolutionSelector.Builder()
                         .setResolutionStrategy(
@@ -95,12 +91,23 @@ class CameraController(
                         }
 
                     provider.unbindAll()
-                    provider.bindToLifecycle(
-                        lifecycleOwner,
-                        CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview,
-                        analysis
-                    )
+                    if (previewView != null) {
+                        val preview = Preview.Builder().build().also {
+                            it.surfaceProvider = previewView.surfaceProvider
+                        }
+                        provider.bindToLifecycle(
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            preview,
+                            analysis
+                        )
+                    } else {
+                        provider.bindToLifecycle(
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            analysis
+                        )
+                    }
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to bind CameraX use cases", e)
                     onError(e.message ?: "Camera initialization failed")
@@ -141,11 +148,16 @@ class CameraController(
         return rotated
     }
 
-    fun release() {
+    /** Unbinds active camera use cases without shutting down the executor so monitoring can resume. */
+    fun unbind() {
         configJob?.cancel()
         configJob = null
-        scope.cancel()
         cameraProvider?.unbindAll()
+    }
+
+    fun release() {
+        unbind()
+        scope.cancel()
         cameraProvider = null
         analysisExecutor.shutdown()
     }

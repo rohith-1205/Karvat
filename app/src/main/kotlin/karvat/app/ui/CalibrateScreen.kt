@@ -87,10 +87,11 @@ private enum class DragTarget {
 @Composable
 fun CalibrateRoute(
     configStore: CameraConfigStore,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onSaved: () -> Unit = onBack
 ) {
     CameraAccessGate(onBack = onBack) {
-        CalibrateScreen(configStore = configStore, onBack = onBack)
+        CalibrateScreen(configStore = configStore, onBack = onBack, onSaved = onSaved)
     }
 }
 
@@ -98,7 +99,8 @@ fun CalibrateRoute(
 @Composable
 fun CalibrateScreen(
     configStore: CameraConfigStore,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onSaved: () -> Unit = onBack
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -255,7 +257,7 @@ fun CalibrateScreen(
                         scope.launch {
                             configStore.save(draftConfig)
                             isSaving = false
-                            onBack()
+                            onSaved()
                         }
                     }
                 }
