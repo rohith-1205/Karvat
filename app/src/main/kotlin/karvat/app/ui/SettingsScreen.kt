@@ -30,6 +30,8 @@ import karvat.app.data.InputSourceMode
 import karvat.app.debug.DebugSettingsButton
 import karvat.app.platform.VoiceAvailability
 import karvat.app.platform.VoiceLanguage
+import karvat.app.pose.LoadedLrModelState
+import karvat.app.pose.PostureModelChoice
 import karvat.app.ui.theme.AmberAccent
 import karvat.app.ui.theme.CoralAlert
 import karvat.app.ui.theme.DarkInk
@@ -44,8 +46,11 @@ fun SettingsScreen(
     plan: CarePlan?,
     voiceLanguage: VoiceLanguage,
     voiceAvailability: VoiceAvailability,
+    postureModelChoice: PostureModelChoice,
+    loadedModelState: LoadedLrModelState,
     onSelectSource: (InputSourceMode) -> Unit,
     onSelectVoiceLanguage: (VoiceLanguage) -> Unit,
+    onSelectPostureModel: (PostureModelChoice) -> Unit,
     onToggleDemoMode: (Boolean) -> Unit,
     onOpenCarePlan: () -> Unit,
     onOpenCalibrate: () -> Unit,
@@ -217,6 +222,80 @@ fun SettingsScreen(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = CoralAlert
+                            )
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Posture model",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Mint,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        PostureModelChoice.entries.forEach { choice ->
+                            val selected = postureModelChoice == choice
+                            val enabled = choice == PostureModelChoice.RULES_V0 || loadedModelState.model != null
+                            Button(
+                                onClick = { onSelectPostureModel(choice) },
+                                enabled = enabled,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (selected) {
+                                        Mint
+                                    } else {
+                                        MaterialTheme.colorScheme.background
+                                    },
+                                    contentColor = if (selected) {
+                                        DarkInk
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                            ) {
+                                Text(choice.label, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    val lrModel = loadedModelState.model
+                    if (lrModel != null) {
+                        Text(
+                            text = "Model ${lrModel.version} · trained on ${lrModel.trainedOnSubjects} people (${lrModel.trainedOnRows} rows)",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (loadedModelState.warningMessage != null) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = AmberAccent.copy(alpha = 0.2f),
+                            border = BorderStroke(1.dp, AmberAccent)
+                        ) {
+                            Text(
+                                text = loadedModelState.warningMessage,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = AmberAccent,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }

@@ -7,7 +7,9 @@ import karvat.app.camera.CameraController
 import karvat.core.Config
 import karvat.core.model.PostureObservation
 import karvat.core.posture.CameraConfig
+import karvat.core.posture.PostureClassifier
 import karvat.core.posture.PosturePipeline
+import karvat.core.posture.RuleClassifier
 import karvat.core.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +39,9 @@ class CameraPostureSource(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val poseEngine = MediaPipePoseEngine(context, useGpu = false)
     private val cameraController = CameraController(context, poseEngine, configStore)
-    private val pipeline = PosturePipeline()
+
+    @Volatile
+    private var pipeline = PosturePipeline(RuleClassifier())
 
     private val _observations = MutableSharedFlow<PostureObservation>(
         replay = 0,
@@ -67,6 +71,11 @@ class CameraPostureSource(
     fun setDemoMode(enabled: Boolean) {
         demoMode = enabled
         cameraController.setSampleIntervalMs(sampleIntervalFor(enabled))
+    }
+
+    /** Swaps the active classifier (e.g. Rules v0 vs LR v1) live. */
+    fun setClassifier(classifier: PostureClassifier) {
+        pipeline = PosturePipeline(classifier)
     }
 
     /** Attaches the active UI [LifecycleOwner] and binds the camera if monitoring is started. */

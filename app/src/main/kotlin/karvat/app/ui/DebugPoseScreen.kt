@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import karvat.app.camera.CameraConfigStore
 import karvat.app.camera.CameraController
 import karvat.app.pose.MediaPipePoseEngine
+import karvat.app.pose.PostureModelLoader
 import karvat.app.ui.theme.AmberAccent
 import karvat.app.ui.theme.CoralAlert
 import karvat.app.ui.theme.DarkInk
@@ -55,8 +56,10 @@ import karvat.core.model.Posture
 import karvat.core.model.Quality
 import karvat.core.posture.CameraConfig
 import karvat.core.posture.Features
+import karvat.core.posture.LrClassifier
 import karvat.core.posture.PostureEvaluation
 import karvat.core.posture.PosturePipeline
+import karvat.core.posture.RuleClassifier
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -101,7 +104,11 @@ fun DebugPoseScreen(
     val cameraController = remember(poseEngine, configStore) {
         CameraController(context, poseEngine, configStore)
     }
-    val posturePipeline = remember { PosturePipeline() }
+    val loadedModelState = remember(context) { PostureModelLoader.loadFromAssets(context) }
+    val rulePipeline = remember { PosturePipeline(RuleClassifier()) }
+    val lrPipeline = remember(loadedModelState) {
+        loadedModelState.model?.let { PosturePipeline(LrClassifier(it)) }
+    }
     val previewView = remember {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
@@ -126,8 +133,12 @@ fun DebugPoseScreen(
         }
     }
 
-    val evaluation = remember(latestFrame, savedConfig) {
-        latestFrame?.let { frame -> posturePipeline.evaluate(frame, savedConfig) }
+    val ruleEvaluation = remember(latestFrame, savedConfig) {
+        latestFrame?.let { frame -> rulePipeline.evaluate(frame, savedConfig) }
+    }
+    val lrEvaluation = remember(latestFrame, savedConfig, lrPipeline) {
+        val pipeline = lrPipeline ?: return@remember null
+        latestFrame?.let { frame -> pipeline.evaluate(frame, savedConfig) }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -157,7 +168,9 @@ fun DebugPoseScreen(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LivePostureCard(
-                    evaluation = evaluation,
+                    ruleEvaluation = ruleEvaluation,
+                    lrEvaluation = lrEvaluation,
+                    lrWarning = loadedModelState.warningMessage,
                     frame = latestFrame,
                     medianInferenceMs = medianOf(recentInferenceMs),
                     backend = latestFrame?.backend ?: poseEngine.backend,
@@ -167,7 +180,7 @@ fun DebugPoseScreen(
                 )
 
                 CollapsibleFeaturePanel(
-                    features = evaluation?.features,
+                    features = ruleEvaluation?.features,
                     expanded = showFeatures,
                     onToggle = { showFeatures = !showFeatures }
                 )
@@ -199,7 +212,9 @@ fun DebugPoseScreen(
 
 @Composable
 private fun LivePostureCard(
-    evaluation: PostureEvaluation?,
+    ruleEvaluation: PostureEvaluation?,
+    lrEvaluation: PostureEvaluation?,
+    lrWarning: String?,
     frame: PoseFrame?,
     medianInferenceMs: Int,
     backend: String,
@@ -207,7 +222,7 @@ private fun LivePostureCard(
     savedConfig: CameraConfig,
     cameraError: String?
 ) {
-    val obs = evaluation?.observation
+    val obs = ruleEvaluation?.observation
     val posture = obs?.posture ?: Posture.NO_PERSON
     val quality = obs?.quality ?: Quality.NO_PERSON
     val confidencePct = ((obs?.confidence ?: 0f) * 100f).roundToInt()
@@ -222,33 +237,45 @@ private fun LivePostureCard(
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = accent
-                ) {
-                    Text(
-                        text = posture.name,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = DarkInk,
-                        fontWeight = FontWeight.ExtraBold
+                ClassifierOutputBadge(
+                    title = "Rules v0",
+                    posture = posture,
+                    confidencePct = confidencePct,
+                    quality = quality,
+                    modifier = Modifier.weight(1f)
+                )
+                if (lrEvaluation != null) {
+                    val lrObs = lrEvaluation.observation
+                    ClassifierOutputBadge(
+                        title = "LR v1",
+                        posture = lrObs.posture,
+                        confidencePct = (lrObs.confidence * 100f).roundToInt(),
+                        quality = lrObs.quality,
+                        modifier = Modifier.weight(1f)
                     )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "$confidencePct%",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = accent,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Quality: ${quality.name}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                } else {
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.White.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.7f))
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                text = "LR v1",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = AmberAccent,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = lrWarning ?: "Unavailable",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
 
@@ -273,6 +300,55 @@ private fun LivePostureCard(
                     color = CoralAlert
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ClassifierOutputBadge(
+    title: String,
+    posture: Posture,
+    confidencePct: Int,
+    quality: Quality,
+    modifier: Modifier = Modifier
+) {
+    val badgeColor = postureColor(posture)
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = badgeColor.copy(alpha = 0.16f),
+        border = BorderStroke(1.5.dp, badgeColor)
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "$confidencePct%",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = badgeColor,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+            Text(
+                text = posture.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = badgeColor,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Text(
+                text = quality.name,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

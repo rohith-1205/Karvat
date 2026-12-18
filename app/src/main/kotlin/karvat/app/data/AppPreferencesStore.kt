@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import karvat.app.platform.VoiceLanguage
+import karvat.app.pose.PostureModelChoice
 import karvat.core.care.CareStateType
 import karvat.core.model.CarePlan
 import karvat.core.model.Posture
@@ -34,6 +35,7 @@ data class AppPreferences(
     val hasCalibrated: Boolean = false,
     val sourceMode: InputSourceMode = InputSourceMode.CAMERA,
     val voiceLanguage: VoiceLanguage = VoiceLanguage.ENGLISH,
+    val postureModelChoice: PostureModelChoice? = null,
     val persistedEngineState: PersistedEngineState? = null
 ) {
     val hasConsent: Boolean
@@ -69,6 +71,9 @@ class AppPreferencesStore(private val context: Context) {
         val voiceLanguage = VoiceLanguage.entries.firstOrNull {
             it.name == prefs[KEY_VOICE_LANGUAGE]
         } ?: VoiceLanguage.ENGLISH
+        val modelChoice = prefs[KEY_POSTURE_MODEL]?.let { raw ->
+            PostureModelChoice.entries.firstOrNull { it.name == raw }
+        }
 
         val persistedState = decodePersistedEngineState(prefs)
 
@@ -79,6 +84,7 @@ class AppPreferencesStore(private val context: Context) {
             hasCalibrated = prefs[KEY_HAS_CALIBRATED] ?: false,
             sourceMode = sourceMode,
             voiceLanguage = voiceLanguage,
+            postureModelChoice = modelChoice,
             persistedEngineState = persistedState
         )
     }
@@ -120,6 +126,12 @@ class AppPreferencesStore(private val context: Context) {
     suspend fun setVoiceLanguage(language: VoiceLanguage) {
         context.appPreferencesDataStore.edit { prefs ->
             prefs[KEY_VOICE_LANGUAGE] = language.name
+        }
+    }
+
+    suspend fun setPostureModelChoice(choice: PostureModelChoice) {
+        context.appPreferencesDataStore.edit { prefs ->
+            prefs[KEY_POSTURE_MODEL] = choice.name
         }
     }
 
@@ -186,6 +198,7 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_HAS_CALIBRATED = booleanPreferencesKey("has_calibrated")
         private val KEY_SOURCE_MODE = stringPreferencesKey("source_mode")
         private val KEY_VOICE_LANGUAGE = stringPreferencesKey("voice_language")
+        private val KEY_POSTURE_MODEL = stringPreferencesKey("posture_model")
         private val KEY_ENGINE_TYPE = stringPreferencesKey("engine_type")
         private val KEY_ENGINE_POSTURE = stringPreferencesKey("engine_posture")
         private val KEY_ENGINE_LAST_CONFIRMED_AT = longPreferencesKey("engine_last_confirmed_at")

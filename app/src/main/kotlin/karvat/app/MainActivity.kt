@@ -158,6 +158,7 @@ private fun MainMonitorFlow(
         )[MonitorViewModel::class.java]
     }
     val voiceAvailability by monitorViewModel.voiceAvailability.collectAsState()
+    val postureModelChoice by monitorViewModel.postureModelChoice.collectAsState()
 
     var subScreen by remember { mutableStateOf(AppSubScreen.NONE) }
 
@@ -177,11 +178,16 @@ private fun MainMonitorFlow(
             plan = prefs.carePlan,
             voiceLanguage = prefs.voiceLanguage,
             voiceAvailability = voiceAvailability,
+            postureModelChoice = postureModelChoice,
+            loadedModelState = monitorViewModel.loadedModelState,
             onSelectSource = { mode ->
                 scope.launch { preferencesStore.setSourceMode(mode) }
             },
             onSelectVoiceLanguage = { language ->
                 scope.launch { preferencesStore.setVoiceLanguage(language) }
+            },
+            onSelectPostureModel = { choice ->
+                scope.launch { preferencesStore.setPostureModelChoice(choice) }
             },
             onToggleDemoMode = { enabled ->
                 scope.launch { preferencesStore.setDemoMode(enabled) }

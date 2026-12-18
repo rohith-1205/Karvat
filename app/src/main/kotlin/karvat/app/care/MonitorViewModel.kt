@@ -20,6 +20,9 @@ import karvat.app.platform.VoiceAvailability
 import karvat.app.platform.VoiceLanguage
 import karvat.app.pose.CameraPostureSource
 import karvat.app.pose.FakePostureSource
+import karvat.app.pose.LoadedLrModelState
+import karvat.app.pose.PostureModelChoice
+import karvat.app.pose.PostureModelLoader
 import karvat.app.ui.formatClockTime
 import karvat.app.ui.suggestedNextPosture
 import karvat.core.Config
@@ -51,6 +54,7 @@ class MonitorViewModel(
 ) : ViewModel() {
 
     private val clock = SystemTimeClock()
+    val loadedModelState: LoadedLrModelState = PostureModelLoader.loadFromAssets(appContext)
     private val cameraSource = CameraPostureSource(appContext, configStore, clock)
     private val fakeSource = FakePostureSource(clock)
     private val speaker = Speaker(appContext)
@@ -92,6 +96,9 @@ class MonitorViewModel(
     private val _voiceLanguage = MutableStateFlow(VoiceLanguage.ENGLISH)
     val voiceLanguage: StateFlow<VoiceLanguage> = _voiceLanguage.asStateFlow()
 
+    private val _postureModelChoice = MutableStateFlow(loadedModelState.defaultChoice)
+    val postureModelChoice: StateFlow<PostureModelChoice> = _postureModelChoice.asStateFlow()
+
     private val _lastTurnFromDb = MutableStateFlow<CareEventEntity?>(null)
     val lastTurnFromDb: StateFlow<CareEventEntity?> = _lastTurnFromDb.asStateFlow()
 
@@ -114,6 +121,17 @@ class MonitorViewModel(
                 _sourceMode.value = prefs.sourceMode
                 _voiceLanguage.value = prefs.voiceLanguage
                 speaker.setLanguage(prefs.voiceLanguage)
+
+                val requestedModel = prefs.postureModelChoice ?: loadedModelState.defaultChoice
+                val effectiveModel = if (requestedModel == PostureModelChoice.LR_V1 && loadedModelState.model == null) {
+                    PostureModelChoice.RULES_V0
+                } else {
+                    requestedModel
+                }
+                _postureModelChoice.value = effectiveModel
+                cameraSource.setClassifier(
+                    PostureModelLoader.classifierFor(effectiveModel, loadedModelState)
+                )
 
                 val loadedPlan = prefs.carePlan
                 if (loadedPlan != null) {
