@@ -1,0 +1,61 @@
+package karvat.core.care
+
+/**
+ * Timing constants and temporal parameters for the care state machine.
+ * Kept separate from Config.kt so care-engine constants stay self-contained.
+ */
+object CareConfig {
+    /** Milliseconds in one minute. */
+    const val MS_PER_MINUTE = 60_000L
+
+    /** Stable posture hold required before signaling a change in demo mode (10 s). */
+    const val HOLD_MS_DEMO = 10_000L
+
+    /** Stable posture hold required before signaling a change in bedside care mode (60 s). */
+    const val HOLD_MS_CARE = 60_000L
+
+    /** Continuous unclear duration before emitting ViewLost in demo mode (20 s). */
+    const val UNCLEAR_LIMIT_DEMO = 20_000L
+
+    /** Continuous unclear duration before emitting ViewLost in bedside care mode (10 min). */
+    const val UNCLEAR_LIMIT_CARE = 10 * MS_PER_MINUTE
+
+    /** Timeout before an unanswered ChangeDetected reverts without resetting the clock (10 min). */
+    const val CONFIRM_TIMEOUT = 10 * MS_PER_MINUTE
+
+    /** Timeout before an unanswered ChangeDetected reverts in demo mode (60 s). */
+    const val CONFIRM_TIMEOUT_DEMO = 60_000L
+
+    /** Delay after dueAt before escalating to Level 2 alert in care mode (5 min). */
+    const val ALERT_L2_AFTER = 5 * MS_PER_MINUTE
+
+    /** Delay after dueAt before escalating to Level 2 alert in demo mode (10 s). */
+    const val ALERT_L2_AFTER_DEMO = 10_000L
+
+    /** Delay after dueAt before escalating to Level 3 alert in care mode (10 min). */
+    const val ALERT_L3_AFTER = 10 * MS_PER_MINUTE
+
+    /** Delay after dueAt before escalating to Level 3 alert in demo mode (20 s). */
+    const val ALERT_L3_AFTER_DEMO = 20_000L
+
+    /** Repeat interval for Level 3 alert until acknowledged in care mode (2 min). */
+    const val L3_REPEAT = 2 * MS_PER_MINUTE
+
+    /** Repeat interval for Level 3 alert until acknowledged in demo mode (10 s). */
+    const val L3_REPEAT_DEMO = 10_000L
+
+    /** Turning interval used when CarePlan.demoMode is enabled (30 s). */
+    const val DEMO_INTERVAL = 30_000L
+
+    /** Number of recent valid observations held by the debouncer sliding window. */
+    const val DEBOUNCE_WINDOW = 5
+
+    /** Minimum agreeing observations in DEBOUNCE_WINDOW to form a posture candidate. */
+    const val DEBOUNCE_QUORUM = 4
+
+    /** Number of recent observations inspected by UnclearTracker. */
+    const val UNCLEAR_WINDOW = 5
+
+    /** Minimum invalid fraction in UNCLEAR_WINDOW treated as lost visibility. */
+    const val UNCLEAR_RATIO = 0.6f
+}

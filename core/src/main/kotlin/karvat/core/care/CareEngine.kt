@@ -1,0 +1,546 @@
+package karvat.core.care
+
+import karvat.core.model.CarePlan
+import karvat.core.model.Posture
+import karvat.core.model.PostureObservation
+import karvat.core.temporal.Debouncer
+import karvat.core.temporal.SegmentTracker
+import karvat.core.temporal.UnclearSignal
+import karvat.core.temporal.UnclearTracker
+import karvat.core.time.Clock
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Fail-safe deterministic state machine turning posture observations and clock ticks
+ * into turning schedules, alerts, and auditable care events.
+ */
+class CareEngine(
+    private val clock: Clock,
+    private val plan: CarePlan,
+    initialState: CareState? = null
+) {
+    constructor(
+        clock: Clock,
+        plan: CarePlan,
+        savedLastConfirmedAt: Long,
+        savedPosture: Posture = Posture.SUPINE
+    ) : this(
+        clock = clock,
+        plan = plan,
+        initialState = CareState(
+            type = CareStateType.MONITORING,
+            currentPosture = savedPosture,
+            lastConfirmedAt = savedLastConfirmedAt,
+            dueAt = savedLastConfirmedAt + intervalMsFor(plan),
+            demoMode = plan.demoMode
+        )
+    )
+
+    private val debouncer = Debouncer(
+        n = CareConfig.DEBOUNCE_WINDOW,
+        k = CareConfig.DEBOUNCE_QUORUM,
+        holdMs = if (plan.demoMode) CareConfig.HOLD_MS_DEMO else CareConfig.HOLD_MS_CARE
+    )
+
+    private val unclearTracker = UnclearTracker(
+        windowSize = CareConfig.UNCLEAR_WINDOW,
+        ratio = CareConfig.UNCLEAR_RATIO,
+        limitMs = if (plan.demoMode) CareConfig.UNCLEAR_LIMIT_DEMO else CareConfig.UNCLEAR_LIMIT_CARE
+    )
+
+    private val segmentTracker = SegmentTracker(
+        initialPosture = initialState?.currentPosture ?: Posture.UNCLEAR,
+        initialStartedAtMs = initialState?.lastConfirmedAt ?: 0L
+    )
+
+    private val _state = MutableStateFlow(restoreInitialState(initialState))
+    val state: StateFlow<CareState> = _state.asStateFlow()
+
+    private val _events = MutableSharedFlow<CareEvent>(
+        replay = 0,
+        extraBufferCapacity = EVENT_BUFFER_CAPACITY,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val events: SharedFlow<CareEvent> = _events.asSharedFlow()
+
+    private var preChangeStateType: CareStateType = CareStateType.MONITORING
+    private var preViewLostStateType: CareStateType = CareStateType.MONITORING
+    private var changeDetectedAt: Long? = null
+    private var lastAlertAt: Long? = null
+    private var missedRecordedForInterval = false
+
+    /** Starts bedside monitoring from [initialPosture] and sets the first turning deadline. */
+    fun start(initialPosture: Posture) {
+        require(initialPosture.isValid) { "Initial posture must be valid, got $initialPosture" }
+        val now = clock.now()
+        when (_state.value.type) {
+            CareStateType.SETUP,
+            CareStateType.CALIBRATING,
+            CareStateType.MONITORING,
+            CareStateType.DUE,
+            CareStateType.CHANGE_DETECTED,
+            CareStateType.VIEW_LOST,
+            CareStateType.PAUSED -> {
+                debouncer.reset()
+                unclearTracker.reset()
+                segmentTracker.update(initialPosture, now)
+                changeDetectedAt = null
+                lastAlertAt = null
+                missedRecordedForInterval = false
+                preChangeStateType = CareStateType.MONITORING
+                preViewLostStateType = CareStateType.MONITORING
+                _state.value = CareState(
+                    type = CareStateType.MONITORING,
+                    currentPosture = initialPosture,
+                    detectedPosture = null,
+                    lastConfirmedAt = now,
+                    dueAt = now + intervalMs(),
+                    alertLevel = 0,
+                    snoozedUntil = null,
+                    timeInPositionMs = 0L,
+                    demoMode = plan.demoMode
+                )
+            }
+        }
+    }
+
+    /** Processes one classified posture frame without ever resetting the turning clock automatically. */
+    fun onObservation(o: PostureObservation) {
+        val current = _state.value
+        when (current.type) {
+            CareStateType.SETUP,
+            CareStateType.PAUSED,
+            CareStateType.CHANGE_DETECTED -> Unit
+
+            CareStateType.CALIBRATING -> {
+                val stablePosture = debouncer.offer(o) ?: return
+                if (stablePosture == current.currentPosture) {
+                    val targetType = if (isDue(o.timeMs)) CareStateType.DUE else CareStateType.MONITORING
+                    _state.value = current.copy(
+                        type = targetType,
+                        timeInPositionMs = segmentTracker.timeInPosition(o.timeMs)
+                    )
+                } else {
+                    enterChangeDetected(
+                        fromState = if (isDue(o.timeMs)) CareStateType.DUE else CareStateType.MONITORING,
+                        detected = stablePosture,
+                        atMs = o.timeMs
+                    )
+                }
+            }
+
+            CareStateType.MONITORING,
+            CareStateType.DUE -> {
+                val stablePosture = debouncer.offer(o)
+                val signal = unclearTracker.offer(o, stablePosture)
+                if (signal == UnclearSignal.VIEW_LOST) {
+                    preViewLostStateType = current.type
+                    _state.value = current.copy(
+                        type = CareStateType.VIEW_LOST,
+                        timeInPositionMs = segmentTracker.timeInPosition(o.timeMs)
+                    )
+                    emitEvent(CareEvent.ViewLost(o.timeMs))
+                    return
+                }
+                if (stablePosture != null && stablePosture != current.currentPosture) {
+                    enterChangeDetected(
+                        fromState = current.type,
+                        detected = stablePosture,
+                        atMs = o.timeMs
+                    )
+                }
+            }
+
+            CareStateType.VIEW_LOST -> {
+                val stablePosture = debouncer.offer(o)
+                val signal = unclearTracker.offer(o, stablePosture)
+                if (signal == UnclearSignal.VIEW_RESTORED && stablePosture != null) {
+                    emitEvent(CareEvent.ViewRestored(o.timeMs))
+                    if (stablePosture == current.currentPosture) {
+                        val restoredType = if (isDue(o.timeMs)) CareStateType.DUE else preViewLostStateType
+                        _state.value = current.copy(
+                            type = restoredType,
+                            timeInPositionMs = segmentTracker.timeInPosition(o.timeMs)
+                        )
+                    } else {
+                        val baseline = if (isDue(o.timeMs)) CareStateType.DUE else preViewLostStateType
+                        enterChangeDetected(
+                            fromState = baseline,
+                            detected = stablePosture,
+                            atMs = o.timeMs
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** Advances timers, alert ladder, missed-turn logging, and confirmation timeouts using [clock]. */
+    fun onTick() {
+        val now = clock.now()
+        val current = _state.value
+        when (current.type) {
+            CareStateType.SETUP,
+            CareStateType.PAUSED -> Unit
+
+            CareStateType.CALIBRATING -> {
+                _state.value = current.copy(timeInPositionMs = segmentTracker.timeInPosition(now))
+            }
+
+            CareStateType.MONITORING,
+            CareStateType.DUE,
+            CareStateType.VIEW_LOST -> {
+                evaluateAlertsAndMissed(now)
+            }
+
+            CareStateType.CHANGE_DETECTED -> {
+                val detectedAt = changeDetectedAt
+                if (detectedAt != null && now - detectedAt >= confirmTimeoutMs()) {
+                    val detected = current.detectedPosture ?: current.currentPosture
+                    emitEvent(
+                        CareEvent.TurnRecorded(
+                            evidence = Evidence.DETECTED_UNCONFIRMED,
+                            from = current.currentPosture,
+                            to = detected,
+                            at = now,
+                            dueAt = current.dueAt,
+                            onTime = false
+                        )
+                    )
+                    changeDetectedAt = null
+                    debouncer.reset()
+                    val returnedType = if (isDue(now)) CareStateType.DUE else preChangeStateType
+                    _state.value = current.copy(
+                        type = returnedType,
+                        detectedPosture = null,
+                        timeInPositionMs = segmentTracker.timeInPosition(now)
+                    )
+                    evaluateAlertsAndMissed(now)
+                } else {
+                    evaluateAlertsAndMissed(now)
+                }
+            }
+        }
+    }
+
+    /** Caregiver confirms a detected posture change (optionally overriding [side]), resetting the clock. */
+    fun confirm(side: Posture? = null) {
+        val current = _state.value
+        when (current.type) {
+            CareStateType.CHANGE_DETECTED -> {
+                val targetPosture = side ?: current.detectedPosture ?: return
+                require(targetPosture.isValid) { "Confirmed posture must be valid, got $targetPosture" }
+                val now = clock.now()
+                val onTime = now <= current.dueAt + graceMs()
+                emitEvent(
+                    CareEvent.TurnRecorded(
+                        evidence = Evidence.VERIFIED,
+                        from = current.currentPosture,
+                        to = targetPosture,
+                        at = now,
+                        dueAt = current.dueAt,
+                        onTime = onTime
+                    )
+                )
+                if (shouldResetClock(Evidence.VERIFIED)) {
+                    applyClockReset(targetPosture, now)
+                }
+            }
+
+            CareStateType.SETUP,
+            CareStateType.CALIBRATING,
+            CareStateType.MONITORING,
+            CareStateType.DUE,
+            CareStateType.VIEW_LOST,
+            CareStateType.PAUSED -> Unit
+        }
+    }
+
+    /** Caregiver rejects a detected posture change; the clock and current posture do not reset. */
+    fun reject() {
+        val current = _state.value
+        when (current.type) {
+            CareStateType.CHANGE_DETECTED -> {
+                val now = clock.now()
+                val rejectedPosture = current.detectedPosture ?: current.currentPosture
+                emitEvent(
+                    CareEvent.TurnRecorded(
+                        evidence = Evidence.REJECTED,
+                        from = current.currentPosture,
+                        to = rejectedPosture,
+                        at = now,
+                        dueAt = current.dueAt,
+                        onTime = false
+                    )
+                )
+                changeDetectedAt = null
+                debouncer.reset()
+                val returnedType = if (isDue(now)) CareStateType.DUE else preChangeStateType
+                _state.value = current.copy(
+                    type = returnedType,
+                    detectedPosture = null,
+                    timeInPositionMs = segmentTracker.timeInPosition(now)
+                )
+            }
+
+            CareStateType.SETUP,
+            CareStateType.CALIBRATING,
+            CareStateType.MONITORING,
+            CareStateType.DUE,
+            CareStateType.VIEW_LOST,
+            CareStateType.PAUSED -> Unit
+        }
+    }
+
+    /** Caregiver logs a turn manually from any active monitoring state, resetting the clock. */
+    fun manualTurn(side: Posture) {
+        require(side.isValid) { "Manual turn posture must be valid, got $side" }
+        val current = _state.value
+        when (current.type) {
+            CareStateType.MONITORING,
+            CareStateType.DUE,
+            CareStateType.CHANGE_DETECTED,
+            CareStateType.VIEW_LOST,
+            CareStateType.CALIBRATING -> {
+                val now = clock.now()
+                val onTime = now <= current.dueAt + graceMs()
+                emitEvent(
+                    CareEvent.TurnRecorded(
+                        evidence = Evidence.CAREGIVER_ONLY,
+                        from = current.currentPosture,
+                        to = side,
+                        at = now,
+                        dueAt = current.dueAt,
+                        onTime = onTime
+                    )
+                )
+                if (shouldResetClock(Evidence.CAREGIVER_ONLY)) {
+                    applyClockReset(side, now)
+                }
+            }
+
+            CareStateType.SETUP,
+            CareStateType.PAUSED -> Unit
+        }
+    }
+
+    /** Delays upcoming alerts by [minutes] and always emits an auditable [CareEvent.Snoozed]. */
+    fun snooze(minutes: Int) {
+        require(minutes > 0) { "Snooze minutes must be positive, got $minutes" }
+        val current = _state.value
+        when (current.type) {
+            CareStateType.MONITORING,
+            CareStateType.DUE,
+            CareStateType.CHANGE_DETECTED,
+            CareStateType.VIEW_LOST -> {
+                val now = clock.now()
+                val until = now + minutes * CareConfig.MS_PER_MINUTE
+                _state.value = current.copy(snoozedUntil = until)
+                emitEvent(CareEvent.Snoozed(min = minutes, at = now))
+            }
+
+            CareStateType.SETUP,
+            CareStateType.CALIBRATING,
+            CareStateType.PAUSED -> Unit
+        }
+    }
+
+    /** Pauses bedside monitoring while preserving the turning schedule. */
+    fun pause() {
+        val current = _state.value
+        when (current.type) {
+            CareStateType.CALIBRATING,
+            CareStateType.MONITORING,
+            CareStateType.DUE,
+            CareStateType.CHANGE_DETECTED,
+            CareStateType.VIEW_LOST -> {
+                val now = clock.now()
+                changeDetectedAt = null
+                _state.value = current.copy(
+                    type = CareStateType.PAUSED,
+                    detectedPosture = null,
+                    timeInPositionMs = segmentTracker.timeInPosition(now)
+                )
+                emitEvent(CareEvent.Paused(now))
+            }
+
+            CareStateType.SETUP,
+            CareStateType.PAUSED -> Unit
+        }
+    }
+
+    /** Resumes from [CareStateType.PAUSED] into [CareStateType.CALIBRATING] without resetting the clock. */
+    fun resume() {
+        val current = _state.value
+        when (current.type) {
+            CareStateType.PAUSED -> {
+                val now = clock.now()
+                debouncer.reset()
+                unclearTracker.reset()
+                _state.value = current.copy(
+                    type = CareStateType.CALIBRATING,
+                    timeInPositionMs = segmentTracker.timeInPosition(now)
+                )
+                emitEvent(CareEvent.Resumed(now))
+            }
+
+            CareStateType.SETUP,
+            CareStateType.CALIBRATING,
+            CareStateType.MONITORING,
+            CareStateType.DUE,
+            CareStateType.CHANGE_DETECTED,
+            CareStateType.VIEW_LOST -> Unit
+        }
+    }
+
+    private fun enterChangeDetected(fromState: CareStateType, detected: Posture, atMs: Long) {
+        preChangeStateType = fromState
+        changeDetectedAt = atMs
+        _state.value = _state.value.copy(
+            type = CareStateType.CHANGE_DETECTED,
+            detectedPosture = detected,
+            timeInPositionMs = segmentTracker.timeInPosition(atMs)
+        )
+        emitEvent(CareEvent.ChangeDetected(to = detected, at = atMs))
+    }
+
+    private fun evaluateAlertsAndMissed(now: Long) {
+        val current = _state.value
+        var updated = current.copy(timeInPositionMs = segmentTracker.timeInPosition(now))
+
+        if (!isDue(now)) {
+            _state.value = updated
+            return
+        }
+
+        if (now > current.dueAt + graceMs() && !missedRecordedForInterval) {
+            missedRecordedForInterval = true
+            emitEvent(
+                CareEvent.TurnRecorded(
+                    evidence = Evidence.MISSED,
+                    from = current.currentPosture,
+                    to = current.currentPosture,
+                    at = now,
+                    dueAt = current.dueAt,
+                    onTime = false
+                )
+            )
+        }
+
+        if (updated.type == CareStateType.MONITORING) {
+            updated = updated.copy(type = CareStateType.DUE)
+        }
+
+        val snoozeUntil = updated.snoozedUntil
+        if (snoozeUntil != null && now < snoozeUntil) {
+            _state.value = updated
+            return
+        }
+        if (snoozeUntil != null && now >= snoozeUntil) {
+            updated = updated.copy(snoozedUntil = null)
+        }
+
+        val nextLevel = nextAlertLevel(updated, now)
+        if (nextLevel != null) {
+            updated = updated.copy(alertLevel = nextLevel)
+            lastAlertAt = now
+            _state.value = updated
+            emitEvent(CareEvent.AlertFired(level = nextLevel, at = now))
+        } else {
+            _state.value = updated
+        }
+    }
+
+    private fun nextAlertLevel(current: CareState, now: Long): Int? {
+        if (!isDue(now)) return null
+        return when (current.alertLevel) {
+            0 -> 1
+            1 -> if (now >= current.dueAt + alertL2AfterMs()) 2 else null
+            2 -> if (now >= current.dueAt + alertL3AfterMs()) 3 else null
+            3 -> {
+                val last = lastAlertAt
+                if (last == null || now - last >= l3RepeatMs()) 3 else null
+            }
+            else -> null
+        }
+    }
+
+    /*
+     * WHY ONLY A HUMAN RESETS THE CLOCK:
+     * Camera pose detection can be fooled by blankets, dim lighting, partial occlusion, or an
+     * unusual angle. If an automatic or unclear detection ever reset `lastConfirmedAt`, a missed
+     * turn would be silently hidden and a patient could stay in one position too long. Only an
+     * explicit human action (VERIFIED confirmation or CAREGIVER_ONLY manual turn) may reset it.
+     */
+    private fun shouldResetClock(evidence: Evidence): Boolean =
+        evidence == Evidence.VERIFIED || evidence == Evidence.CAREGIVER_ONLY
+
+    private fun applyClockReset(newPosture: Posture, atMs: Long) {
+        debouncer.reset()
+        unclearTracker.reset()
+        segmentTracker.update(newPosture, atMs)
+        changeDetectedAt = null
+        lastAlertAt = null
+        missedRecordedForInterval = false
+        preChangeStateType = CareStateType.MONITORING
+        preViewLostStateType = CareStateType.MONITORING
+        _state.value = CareState(
+            type = CareStateType.MONITORING,
+            currentPosture = newPosture,
+            detectedPosture = null,
+            lastConfirmedAt = atMs,
+            dueAt = atMs + intervalMs(),
+            alertLevel = 0,
+            snoozedUntil = null,
+            timeInPositionMs = 0L,
+            demoMode = plan.demoMode
+        )
+    }
+
+    private fun restoreInitialState(initialState: CareState?): CareState {
+        if (initialState == null) {
+            return CareState(type = CareStateType.SETUP, demoMode = plan.demoMode)
+        }
+        val expectedDueAt = if (initialState.type == CareStateType.SETUP) {
+            0L
+        } else {
+            initialState.lastConfirmedAt + intervalMs()
+        }
+        return initialState.copy(
+            dueAt = expectedDueAt,
+            timeInPositionMs = segmentTracker.timeInPosition(clock.now()),
+            demoMode = plan.demoMode
+        )
+    }
+
+    private fun isDue(nowMs: Long): Boolean =
+        _state.value.type != CareStateType.SETUP && nowMs >= _state.value.dueAt
+
+    private fun emitEvent(event: CareEvent) {
+        _events.tryEmit(event)
+    }
+
+    private fun intervalMs(): Long = intervalMsFor(plan)
+    private fun graceMs(): Long = plan.graceMin * CareConfig.MS_PER_MINUTE
+    private fun confirmTimeoutMs(): Long =
+        if (plan.demoMode) CareConfig.CONFIRM_TIMEOUT_DEMO else CareConfig.CONFIRM_TIMEOUT
+    private fun alertL2AfterMs(): Long =
+        if (plan.demoMode) CareConfig.ALERT_L2_AFTER_DEMO else CareConfig.ALERT_L2_AFTER
+    private fun alertL3AfterMs(): Long =
+        if (plan.demoMode) CareConfig.ALERT_L3_AFTER_DEMO else CareConfig.ALERT_L3_AFTER
+    private fun l3RepeatMs(): Long =
+        if (plan.demoMode) CareConfig.L3_REPEAT_DEMO else CareConfig.L3_REPEAT
+
+    private companion object {
+        const val EVENT_BUFFER_CAPACITY = 64
+
+        fun intervalMsFor(plan: CarePlan): Long =
+            if (plan.demoMode) CareConfig.DEMO_INTERVAL else plan.intervalMin * CareConfig.MS_PER_MINUTE
+    }
+}
