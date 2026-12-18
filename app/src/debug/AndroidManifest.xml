@@ -3,7 +3,7 @@
 
     <application>
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name="karvat.app.debug.DatasetFileProvider"
             android:authorities="${applicationId}.debug.datasetprovider"
             android:exported="false"
             android:grantUriPermissions="true">
