@@ -29,6 +29,15 @@ jobs:
         with:
           gradle-version: "9.6.0"
 
+      - name: Ensure MediaPipe pose_landmarker_lite.task asset is present
+        run: |
+          if [ ! -f "app/src/main/assets/pose_landmarker_lite.task" ]; then
+            mkdir -p app/src/main/assets
+            curl -fSL -o app/src/main/assets/pose_landmarker_lite.task \
+              "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task"
+          fi
+          ls -lh app/src/main/assets/pose_landmarker_lite.task
+
       - name: Run unit tests and build universal debug APK
         run: gradle :core:test :app:testDebugUnitTest :app:assembleDebug
 
