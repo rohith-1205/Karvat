@@ -28,10 +28,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import karvat.app.data.InputSourceMode
 import karvat.app.debug.DebugSettingsButton
+import karvat.app.debug.DebugTrialsButton
+import karvat.app.debug.IS_DEBUG_BUILD
 import karvat.app.platform.VoiceAvailability
 import karvat.app.platform.VoiceLanguage
 import karvat.app.pose.LoadedLrModelState
 import karvat.app.pose.PostureModelChoice
+import karvat.app.pose.SelectedModel
 import karvat.app.ui.theme.AmberAccent
 import karvat.app.ui.theme.CoralAlert
 import karvat.app.ui.theme.DarkInk
@@ -39,23 +42,28 @@ import karvat.app.ui.theme.FakeBannerRed
 import karvat.app.ui.theme.Mint
 import karvat.core.model.CarePlan
 
-/** Bedside settings screen: input source switch, voice language, demo toggle, and setup links. */
+/** Bedside settings screen: input source, offline voice, model policy card, stats, and setup links. */
 @Composable
 fun SettingsScreen(
     sourceMode: InputSourceMode,
     plan: CarePlan?,
     voiceLanguage: VoiceLanguage,
     voiceAvailability: VoiceAvailability,
-    postureModelChoice: PostureModelChoice,
+    selectedModel: SelectedModel,
     loadedModelState: LoadedLrModelState,
+    forceLrInDebug: Boolean,
     onSelectSource: (InputSourceMode) -> Unit,
     onSelectVoiceLanguage: (VoiceLanguage) -> Unit,
+    onTestVoice: () -> Unit,
     onSelectPostureModel: (PostureModelChoice) -> Unit,
+    onToggleForceLrDebug: (Boolean) -> Unit,
     onToggleDemoMode: (Boolean) -> Unit,
+    onOpenStats: () -> Unit,
     onOpenCarePlan: () -> Unit,
     onOpenCalibrate: () -> Unit,
     onOpenPoseDebug: () -> Unit,
     onOpenDataset: () -> Unit = {},
+    onOpenTrials: () -> Unit = {},
     onBack: () -> Unit
 ) {
     Scaffold(
@@ -147,12 +155,24 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Voice prompts",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Mint,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Offline voice prompts",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Mint,
+                            fontWeight = FontWeight.Bold
+                        )
+                        OutlinedButton(
+                            onClick = onTestVoice,
+                            enabled = voiceAvailability.anyOfflineAvailable
+                        ) {
+                            Text("Test voice", fontWeight = FontWeight.Bold)
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -182,8 +202,8 @@ fun SettingsScreen(
                                     Text(
                                         text = when {
                                             !voiceAvailability.initialized -> "..."
-                                            installed -> "Ready"
-                                            else -> "Missing"
+                                            installed -> "Offline voice ✓"
+                                            else -> "Not installed"
                                         },
                                         style = MaterialTheme.typography.bodySmall
                                     )
@@ -192,36 +212,22 @@ fun SettingsScreen(
                         }
                     }
 
-                    if (voiceAvailability.initialized &&
-                        voiceLanguage != VoiceLanguage.ENGLISH &&
-                        !voiceAvailability.isAvailable(voiceLanguage)
-                    ) {
+                    val voiceBanner = voiceAvailability.statusBanner(voiceLanguage)
+                    if (voiceBanner != null) {
+                        val isFatal = voiceBanner == "Voice unavailable on this phone"
+                        val bannerColor = if (isFatal) CoralAlert else AmberAccent
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp),
-                            color = AmberAccent.copy(alpha = 0.2f),
-                            border = BorderStroke(1.dp, AmberAccent)
+                            color = bannerColor.copy(alpha = 0.2f),
+                            border = BorderStroke(1.dp, bannerColor)
                         ) {
                             Text(
-                                text = "${voiceLanguage.label} voice not installed on this phone — using English",
+                                text = voiceBanner,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = AmberAccent,
+                                color = bannerColor,
                                 fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    } else if (voiceAvailability.initialized && !voiceAvailability.english) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            color = CoralAlert.copy(alpha = 0.2f),
-                            border = BorderStroke(1.dp, CoralAlert)
-                        ) {
-                            Text(
-                                text = "No TTS voice engine available on this phone.",
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = CoralAlert
                             )
                         }
                     }
@@ -238,20 +244,42 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Posture model",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Mint,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Posture model",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Mint,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (selectedModel.isExperimental) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = AmberAccent
+                            ) {
+                                Text(
+                                    text = "Experimental — not validated",
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = DarkInk,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         PostureModelChoice.entries.forEach { choice ->
-                            val selected = postureModelChoice == choice
-                            val enabled = choice == PostureModelChoice.RULES_V0 || loadedModelState.model != null
+                            val selected = selectedModel.choice == choice
+                            val enabled = choice == PostureModelChoice.RULES_V0 ||
+                                selectedModel.allowLrByPolicy ||
+                                (IS_DEBUG_BUILD && forceLrInDebug && loadedModelState.model != null)
                             Button(
                                 onClick = { onSelectPostureModel(choice) },
                                 enabled = enabled,
@@ -276,26 +304,50 @@ fun SettingsScreen(
                         }
                     }
 
-                    val lrModel = loadedModelState.model
-                    if (lrModel != null) {
+                    Text(
+                        text = "Active: ${selectedModel.choice.label} · Left/Right: ${if (selectedModel.reportLeftRight) "on" else "off"}",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    Text(
+                        text = "Reason: ${selectedModel.reason}",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (selectedModel.allowLrByPolicy) Mint else AmberAccent
+                    )
+
+                    val meta = selectedModel.meta
+                    if (meta != null && meta.nSubjects > 0) {
                         Text(
-                            text = "Model ${lrModel.version} · trained on ${lrModel.trainedOnSubjects} people (${lrModel.trainedOnRows} rows)",
+                            text = "${meta.modelVersion.ifBlank { "lr_v1" }} · trained on ${meta.nSubjects} people · subject-held-out",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    } else if (loadedModelState.warningMessage != null) {
-                        Surface(
+                    }
+
+                    if (IS_DEBUG_BUILD && loadedModelState.model != null && !selectedModel.allowLrByPolicy) {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            color = AmberAccent.copy(alpha = 0.2f),
-                            border = BorderStroke(1.dp, AmberAccent)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = loadedModelState.warningMessage,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = AmberAccent,
-                                fontWeight = FontWeight.SemiBold
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = "Force LR v1 (debug only)",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = AmberAccent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Bypasses ModelPolicy for field testing.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = forceLrInDebug,
+                                onCheckedChange = onToggleForceLrDebug
                             )
                         }
                     }
@@ -338,6 +390,19 @@ fun SettingsScreen(
             }
 
             Button(
+                onClick = onOpenStats,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Mint,
+                    contentColor = DarkInk
+                )
+            ) {
+                Text("Stats & Benchmark", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
+
+            Button(
                 onClick = onOpenCarePlan,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -369,6 +434,7 @@ fun SettingsScreen(
             }
 
             DebugSettingsButton(onOpenDataset = onOpenDataset)
+            DebugTrialsButton(onOpenTrials = onOpenTrials)
 
             Spacer(modifier = Modifier.height(8.dp))
 

@@ -7,6 +7,8 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.Size
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
+import androidx.camera.core.CameraUnavailableException
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
@@ -27,6 +29,12 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+
+/** Distinguishes busy-camera contention from hardware disconnection/errors. */
+enum class CameraFailureType {
+    BUSY,
+    DISCONNECTED
+}
 
 /** Binds CameraX Preview + ImageAnalysis and forwards throttled, rotated frames to [PoseEngine]. */
 class CameraController(
@@ -52,6 +60,7 @@ class CameraController(
     fun bind(
         lifecycleOwner: LifecycleOwner,
         previewView: PreviewView? = null,
+        onFailure: (CameraFailureType, String) -> Unit = { _, _ -> },
         onError: (String) -> Unit = {}
     ) {
         if (configStore != null) {
@@ -91,7 +100,7 @@ class CameraController(
                         }
 
                     provider.unbindAll()
-                    if (previewView != null) {
+                    val boundCamera = if (previewView != null) {
                         val preview = Preview.Builder().build().also {
                             it.surfaceProvider = previewView.surfaceProvider
                         }
@@ -108,9 +117,29 @@ class CameraController(
                             analysis
                         )
                     }
+
+                    boundCamera.cameraInfo.cameraState.observe(lifecycleOwner) { camState ->
+                        val error = camState.error ?: return@observe
+                        val failureType = classifyCameraStateError(error.code)
+                        val msg = if (failureType == CameraFailureType.BUSY) {
+                            "Camera busy"
+                        } else {
+                            "Camera unavailable"
+                        }
+                        Log.w(TAG, "CameraState error code=${error.code}: $msg")
+                        onFailure(failureType, msg)
+                        onError(msg)
+                    }
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to bind CameraX use cases", e)
-                    onError(e.message ?: "Camera initialization failed")
+                    val failureType = classifyBindException(e)
+                    val msg = if (failureType == CameraFailureType.BUSY) {
+                        "Camera busy"
+                    } else {
+                        "Camera unavailable"
+                    }
+                    Log.e(TAG, "Failed to bind CameraX use cases ($msg)", e)
+                    onFailure(failureType, msg)
+                    onError(e.message ?: msg)
                 }
             },
             ContextCompat.getMainExecutor(context)
@@ -160,6 +189,27 @@ class CameraController(
         scope.cancel()
         cameraProvider = null
         analysisExecutor.shutdown()
+    }
+
+    private fun classifyCameraStateError(code: Int): CameraFailureType = when (code) {
+        CameraState.ERROR_CAMERA_IN_USE,
+        CameraState.ERROR_MAX_CAMERAS_IN_USE -> CameraFailureType.BUSY
+        else -> CameraFailureType.DISCONNECTED
+    }
+
+    private fun classifyBindException(e: Throwable): CameraFailureType {
+        val message = e.message.orEmpty()
+        if (message.contains("in use", ignoreCase = true) ||
+            message.contains("busy", ignoreCase = true)
+        ) {
+            return CameraFailureType.BUSY
+        }
+        if (e is CameraUnavailableException &&
+            e.reason == CameraUnavailableException.CAMERA_IN_USE
+        ) {
+            return CameraFailureType.BUSY
+        }
+        return CameraFailureType.DISCONNECTED
     }
 
     companion object {

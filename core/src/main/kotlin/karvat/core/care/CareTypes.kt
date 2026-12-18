@@ -32,7 +32,8 @@ data class CareState(
     val alertLevel: Int = 0,
     val snoozedUntil: Long? = null,
     val timeInPositionMs: Long = 0L,
-    val demoMode: Boolean = false
+    val demoMode: Boolean = false,
+    val viewLostReason: String? = null
 )
 
 /** Discrete audit and notification events emitted by the care engine. */
@@ -61,11 +62,11 @@ sealed class CareEvent {
         val at: Long
     ) : CareEvent()
 
-    data class ViewLost(val at: Long) : CareEvent()
+    data class ViewLost(val at: Long, val reason: String? = null) : CareEvent()
 
     data class ViewRestored(val at: Long) : CareEvent()
 
-    data class Paused(val at: Long) : CareEvent()
+    data class Paused(val at: Long, val reason: String? = null) : CareEvent()
 
     data class Resumed(val at: Long) : CareEvent()
 }

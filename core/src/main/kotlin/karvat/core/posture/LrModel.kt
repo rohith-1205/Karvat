@@ -34,7 +34,8 @@ data class LrModel(
     val preferredModel: String,
     val trainedOnSubjects: Int,
     val trainedOnRows: Int,
-    val trainedDate: String
+    val trainedDate: String,
+    val evaluation: LrModelMeta? = null
 ) {
     companion object {
         val EXPECTED_FEATURE_NAMES = (1..12).map { "f$it" }
@@ -113,6 +114,8 @@ data class LrModel(
             val nRows = trainedOn?.optionalInt("n_rows") ?: 0
             val trainedDate = trainedOn?.optionalString("date") ?: ""
 
+            val evaluation = parseMetaObject(root)
+
             return LrModel(
                 version = version,
                 synthetic = isSynthetic,
@@ -128,7 +131,45 @@ data class LrModel(
                 preferredModel = preferredModel,
                 trainedOnSubjects = nSubjects,
                 trainedOnRows = nRows,
-                trainedDate = trainedDate
+                trainedDate = trainedDate,
+                evaluation = evaluation
+            )
+        }
+
+        /**
+         * Extracts [LrModelMeta] from [jsonString] without throwing, so [ModelPolicy] can
+         * produce a clear refusal reason even when the model is synthetic or malformed.
+         * Returns `null` if [jsonString] is null/blank.
+         */
+        fun parseMeta(jsonString: String?): LrModelMeta? {
+            if (jsonString.isNullOrBlank()) return null
+            return try {
+                val root = Json.parseToJsonElement(jsonString).jsonObject
+                // Validate core model arrays/fields before reporting metadata as valid.
+                fromJson(jsonString, allowSynthetic = true)
+                parseMetaObject(root) ?: LrModelMeta(isValid = false)
+            } catch (_: Throwable) {
+                LrModelMeta(isValid = false)
+            }
+        }
+
+        private fun parseMetaObject(root: JsonObject): LrModelMeta? {
+            val evalObj = root["evaluation"]?.jsonObject ?: return null
+            val topSynthetic = root.optionalBoolean("synthetic") ?: false
+            val evalSynthetic = evalObj.optionalBoolean("synthetic") ?: false
+            return LrModelMeta(
+                method = evalObj.optionalString("method") ?: "",
+                nSubjects = evalObj.optionalInt("n_subjects") ?: 0,
+                nRows = evalObj.optionalInt("n_rows") ?: 0,
+                lrMacroF1 = evalObj.optionalFloat("lr_macro_f1") ?: 0f,
+                rulesMacroF1 = evalObj.optionalFloat("rules_macro_f1") ?: 0f,
+                lrBalancedAccLr = evalObj.optionalFloat("lr_balanced_acc_lr") ?: 0f,
+                reportLeftRight = evalObj.optionalBoolean("report_left_right") ?: false,
+                synthetic = topSynthetic || evalSynthetic,
+                modelVersion = evalObj.optionalString("model_version")
+                    ?: root.optionalString("version")
+                    ?: "",
+                isValid = true
             )
         }
 

@@ -11,4 +11,5 @@
     <string name="tts_side_right">दाएँ</string>
     <string name="tts_side_back">पीठ</string>
     <string name="tts_side_other">दूसरी</string>
+    <string name="tts_test_sample">करवट ऑफ़लाइन आवाज़ जांच। सभी रिमाइंडर इसी फ़ोन पर रहते हैं।</string>
 </resources>

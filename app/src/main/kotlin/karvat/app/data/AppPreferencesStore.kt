@@ -36,6 +36,7 @@ data class AppPreferences(
     val sourceMode: InputSourceMode = InputSourceMode.CAMERA,
     val voiceLanguage: VoiceLanguage = VoiceLanguage.ENGLISH,
     val postureModelChoice: PostureModelChoice? = null,
+    val forceLrInDebug: Boolean = false,
     val persistedEngineState: PersistedEngineState? = null
 ) {
     val hasConsent: Boolean
@@ -74,6 +75,7 @@ class AppPreferencesStore(private val context: Context) {
         val modelChoice = prefs[KEY_POSTURE_MODEL]?.let { raw ->
             PostureModelChoice.entries.firstOrNull { it.name == raw }
         }
+        val forceLrDebug = prefs[KEY_FORCE_LR_DEBUG] ?: false
 
         val persistedState = decodePersistedEngineState(prefs)
 
@@ -85,6 +87,7 @@ class AppPreferencesStore(private val context: Context) {
             sourceMode = sourceMode,
             voiceLanguage = voiceLanguage,
             postureModelChoice = modelChoice,
+            forceLrInDebug = forceLrDebug,
             persistedEngineState = persistedState
         )
     }
@@ -132,6 +135,12 @@ class AppPreferencesStore(private val context: Context) {
     suspend fun setPostureModelChoice(choice: PostureModelChoice) {
         context.appPreferencesDataStore.edit { prefs ->
             prefs[KEY_POSTURE_MODEL] = choice.name
+        }
+    }
+
+    suspend fun setForceLrInDebug(force: Boolean) {
+        context.appPreferencesDataStore.edit { prefs ->
+            prefs[KEY_FORCE_LR_DEBUG] = force
         }
     }
 
@@ -199,6 +208,7 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_SOURCE_MODE = stringPreferencesKey("source_mode")
         private val KEY_VOICE_LANGUAGE = stringPreferencesKey("voice_language")
         private val KEY_POSTURE_MODEL = stringPreferencesKey("posture_model")
+        private val KEY_FORCE_LR_DEBUG = booleanPreferencesKey("force_lr_debug")
         private val KEY_ENGINE_TYPE = stringPreferencesKey("engine_type")
         private val KEY_ENGINE_POSTURE = stringPreferencesKey("engine_posture")
         private val KEY_ENGINE_LAST_CONFIRMED_AT = longPreferencesKey("engine_last_confirmed_at")

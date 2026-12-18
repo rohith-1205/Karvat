@@ -1,10 +1,16 @@
 package karvat.app.pose
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import karvat.app.camera.CameraConfigStore
 import karvat.app.camera.CameraController
+import karvat.app.camera.CameraFailureType
 import karvat.core.Config
+import karvat.core.care.FailureKind
+import karvat.core.care.FailurePolicy
 import karvat.core.model.PostureObservation
 import karvat.core.posture.CameraConfig
 import karvat.core.posture.PostureClassifier
@@ -17,9 +23,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,7 +35,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Live on-device posture source: CameraController -> MediaPipePoseEngine -> PosturePipeline.
- * Stamps each emitted observation with [clock] so CareEngine timers and Debouncer share one timebase.
+ * Handles runtime camera busy/disconnected retries (every 10 s), permission loss (no retry loop),
+ * thermal throttling/pauses, ModelPolicy left/right flag, and CPU/GPU switching.
  */
 class CameraPostureSource(
     context: Context,
@@ -36,12 +45,24 @@ class CameraPostureSource(
     initialDemoMode: Boolean = false
 ) : PostureSource {
 
+    private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val poseEngine = MediaPipePoseEngine(context, useGpu = false)
-    private val cameraController = CameraController(context, poseEngine, configStore)
+
+    private val poseEngine = MediaPipePoseEngine(
+        context = appContext,
+        useGpu = false,
+        onGpuFallback = { msg ->
+            _backend.value = MediaPipePoseEngine.BACKEND_CPU
+            _runtimeNotice.tryEmit(FailureKind.GPU_DELEGATE_FAILED to msg)
+        }
+    )
+    private val cameraController = CameraController(appContext, poseEngine, configStore)
 
     @Volatile
     private var pipeline = PosturePipeline(RuleClassifier())
+
+    @Volatile
+    private var policyReportLeftRight = false
 
     private val _observations = MutableSharedFlow<PostureObservation>(
         replay = 0,
@@ -50,44 +71,103 @@ class CameraPostureSource(
     )
     override val observations: Flow<PostureObservation> = _observations.asSharedFlow()
 
+    private val _runtimeNotice = MutableSharedFlow<Pair<FailureKind, String>>(
+        replay = 0,
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val runtimeNotice: SharedFlow<Pair<FailureKind, String>> = _runtimeNotice.asSharedFlow()
+
     private val _isActive = MutableStateFlow(false)
     val isActive: StateFlow<Boolean> = _isActive.asStateFlow()
 
     private val _cameraError = MutableStateFlow<String?>(null)
     val cameraError: StateFlow<String?> = _cameraError.asStateFlow()
 
+    private val _permissionMissing = MutableStateFlow(false)
+    val permissionMissing: StateFlow<Boolean> = _permissionMissing.asStateFlow()
+
+    private val _backend = MutableStateFlow(MediaPipePoseEngine.BACKEND_CPU)
+    val backend: StateFlow<String> = _backend.asStateFlow()
+
     @Volatile
     private var latestConfig: CameraConfig = CameraConfig()
     private var configJob: Job? = null
+    private var retryJob: Job? = null
     private var lifecycleOwner: LifecycleOwner? = null
     private var started = false
     private var demoMode = initialDemoMode
+    private var thermalMultiplier = 1
+    private var thermalPaused = false
 
     init {
-        cameraController.setSampleIntervalMs(sampleIntervalFor(demoMode))
+        applyEffectiveSampleInterval()
     }
 
     /** Updates sampling interval immediately when demo mode changes. */
     fun setDemoMode(enabled: Boolean) {
         demoMode = enabled
-        cameraController.setSampleIntervalMs(sampleIntervalFor(enabled))
+        applyEffectiveSampleInterval()
     }
 
-    /** Swaps the active classifier (e.g. Rules v0 vs LR v1) live. */
-    fun setClassifier(classifier: PostureClassifier) {
+    /** Updates the active classifier and whether left/right side disambiguation is enabled. */
+    fun setModelSelection(classifier: PostureClassifier, reportLeftRight: Boolean) {
         pipeline = PosturePipeline(classifier)
+        policyReportLeftRight = reportLeftRight
+    }
+
+    /** Applies thermal interval multiplier (`1` normal, `2` warm/MODERATE). */
+    fun setThermalMultiplier(multiplier: Int) {
+        thermalMultiplier = multiplier.coerceAtLeast(1)
+        applyEffectiveSampleInterval()
+    }
+
+    /** Pauses or resumes camera inference for thermal SEVERE+ protection. */
+    fun setThermalPaused(paused: Boolean) {
+        if (thermalPaused == paused) return
+        thermalPaused = paused
+        if (paused) {
+            retryJob?.cancel()
+            retryJob = null
+            unbindCamera()
+            _cameraError.value = "Paused: phone hot"
+        } else {
+            val owner = lifecycleOwner
+            if (started && owner != null) {
+                attemptBind(owner)
+            }
+        }
+    }
+
+    /** Switches MediaPipe delegate between CPU and GPU for live benchmarking. */
+    fun switchBackend(useGpu: Boolean): Boolean {
+        val ok = poseEngine.switchBackend(useGpu)
+        _backend.value = poseEngine.backend
+        return ok
+    }
+
+    fun currentSampleIntervalMs(): Long = effectiveSampleIntervalMs()
+
+    /** Re-checks CAMERA permission (e.g. after returning from permission prompt). */
+    fun recheckPermissionAndBind() {
+        val owner = lifecycleOwner ?: return
+        if (started && !thermalPaused) {
+            attemptBind(owner)
+        }
     }
 
     /** Attaches the active UI [LifecycleOwner] and binds the camera if monitoring is started. */
     fun attachLifecycle(owner: LifecycleOwner) {
         lifecycleOwner = owner
-        if (started) {
-            bindCamera(owner)
+        if (started && !thermalPaused) {
+            attemptBind(owner)
         }
     }
 
     /** Detaches the UI [LifecycleOwner] and unbinds CameraX to avoid leaking Activity references. */
     fun detachLifecycle() {
+        retryJob?.cancel()
+        retryJob = null
         unbindCamera()
         lifecycleOwner = null
     }
@@ -102,13 +182,15 @@ class CameraPostureSource(
             }
         }
         val owner = lifecycleOwner
-        if (owner != null) {
-            bindCamera(owner)
+        if (owner != null && !thermalPaused) {
+            attemptBind(owner)
         }
     }
 
     override fun stop() {
         started = false
+        retryJob?.cancel()
+        retryJob = null
         unbindCamera()
         configJob?.cancel()
         configJob = null
@@ -122,19 +204,65 @@ class CameraPostureSource(
         scope.cancel()
     }
 
-    private fun bindCamera(owner: LifecycleOwner) {
+    private fun attemptBind(owner: LifecycleOwner) {
+        if (!hasCameraPermission()) {
+            retryJob?.cancel()
+            retryJob = null
+            unbindCamera()
+            _permissionMissing.value = true
+            val action = FailurePolicy.decide(FailureKind.CAMERA_PERMISSION_MISSING)
+            _cameraError.value = action.statusMessage
+            _runtimeNotice.tryEmit(
+                FailureKind.CAMERA_PERMISSION_MISSING to (action.statusMessage ?: "Camera permission needed")
+            )
+            return
+        }
+
+        _permissionMissing.value = false
         _cameraError.value = null
+        retryJob?.cancel()
+        retryJob = null
+
         poseEngine.start { frame ->
-            val observation = pipeline.process(frame, latestConfig)
+            _backend.value = frame.backend
+            val effectiveConfig = latestConfig.copy(reportLeftRight = policyReportLeftRight)
+            val observation = pipeline.process(frame, effectiveConfig)
                 .copy(timeMs = clock.now())
             _observations.tryEmit(observation)
         }
-        cameraController.setSampleIntervalMs(sampleIntervalFor(demoMode))
-        cameraController.bind(owner, previewView = null) { error ->
-            _cameraError.value = error
-            _isActive.value = false
-        }
+        _backend.value = poseEngine.backend
+        applyEffectiveSampleInterval()
+        cameraController.bind(
+            lifecycleOwner = owner,
+            previewView = null,
+            onFailure = { failureType, _ ->
+                handleCameraFailure(failureType, owner)
+            },
+            onError = { _ -> }
+        )
         _isActive.value = true
+    }
+
+    private fun handleCameraFailure(failureType: CameraFailureType, owner: LifecycleOwner) {
+        val kind = when (failureType) {
+            CameraFailureType.BUSY -> FailureKind.CAMERA_BUSY
+            CameraFailureType.DISCONNECTED -> FailureKind.CAMERA_DISCONNECTED
+        }
+        val action = FailurePolicy.decide(kind)
+        unbindCamera()
+        val message = action.statusMessage ?: "Camera unavailable"
+        _cameraError.value = message
+        _runtimeNotice.tryEmit(kind to message)
+
+        val retryMs = action.retryEveryMs ?: return
+        if (retryJob?.isActive == true) return
+        retryJob = scope.launch {
+            delay(retryMs)
+            retryJob = null
+            if (started && !thermalPaused && lifecycleOwner === owner) {
+                attemptBind(owner)
+            }
+        }
     }
 
     private fun unbindCamera() {
@@ -143,8 +271,18 @@ class CameraPostureSource(
         poseEngine.close()
     }
 
-    private fun sampleIntervalFor(demo: Boolean): Long =
-        if (demo) Config.SAMPLE_MS_DEMO else Config.SAMPLE_MS_CARE
+    private fun hasCameraPermission(): Boolean =
+        ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun effectiveSampleIntervalMs(): Long {
+        val base = if (demoMode) Config.SAMPLE_MS_DEMO else Config.SAMPLE_MS_CARE
+        return base * thermalMultiplier
+    }
+
+    private fun applyEffectiveSampleInterval() {
+        cameraController.setSampleIntervalMs(effectiveSampleIntervalMs())
+    }
 
     private companion object {
         const val OBSERVATION_BUFFER = 16

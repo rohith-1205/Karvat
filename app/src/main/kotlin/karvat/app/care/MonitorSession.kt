@@ -138,10 +138,17 @@ class MonitorSession(
         }
     }
 
-    fun pause() {
+    fun onSourceFailure(reason: String) {
+        synchronized(engineLock) {
+            engine.onSourceFailure(reason)
+        }
+    }
+
+    @JvmOverloads
+    fun pause(reason: String? = null) {
         source.stop()
         synchronized(engineLock) {
-            engine.pause()
+            engine.pause(reason)
         }
     }
 
