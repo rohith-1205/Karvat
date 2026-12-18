@@ -34,9 +34,15 @@ jobs:
 
       - name: Verify merged manifest has no INTERNET permission
         run: |
-          MANIFEST="app/build/intermediates/merged_manifest/debug/processDebugManifest/AndroidManifest.xml"
-          test -f "$MANIFEST"
-          if grep -q "android.permission.INTERNET" "$MANIFEST"; then
+          MANIFESTS=$(find app/build/intermediates -type f \( -path "*merged_manifest*" -o -path "*packaged_manifests*" \) -path "*debug*" -name "AndroidManifest.xml")
+          if [ -z "$MANIFESTS" ]; then
+            echo "ERROR: No merged debug AndroidManifest.xml found."
+            find app/build/intermediates -maxdepth 3
+            exit 1
+          fi
+          echo "Checking manifest(s):"
+          echo "$MANIFESTS"
+          if echo "$MANIFESTS" | xargs grep -n "android.permission.INTERNET"; then
             echo "ERROR: android.permission.INTERNET found in merged debug manifest!"
             exit 1
           fi
@@ -46,5 +52,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: karvat-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
