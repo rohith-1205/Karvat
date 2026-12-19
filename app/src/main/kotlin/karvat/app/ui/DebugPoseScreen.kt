@@ -337,6 +337,35 @@ private fun LivePostureCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            // Side-by-side raw vs stabilized diagnostics (Part D).
+            if (ruleEvaluation != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                val rawRollText = ruleEvaluation.rawRollDeg?.let { "${it.roundToInt()}°" } ?: "--"
+                val medoidText = ruleEvaluation.medoidRollDeg?.let { "${it.roundToInt()}°" } ?: "--"
+                val stdText = ruleEvaluation.circularStdDeg?.let { "${"%.1f".format(it)}°" } ?: "--"
+                val visPresText = ruleEvaluation.coreMinVisPres?.let { "%.2f".format(it) } ?: "--"
+                Text(
+                    text = "Raw (raw): ${ruleEvaluation.rawPosture?.name ?: "--"} ($rawRollText)  |  Smoothed: ${ruleEvaluation.smoothedPosture?.name ?: "--"}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Mint,
+                    fontFamily = FontFamily.Monospace
+                )
+                Text(
+                    text = "Medoid: $medoidText · StdDev: $stdText · Buf: ${ruleEvaluation.bufferSize}/5 · Invalid: ${ruleEvaluation.consecutiveInvalid} · Min(v,p): $visPresText",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontFamily = FontFamily.Monospace
+                )
+                if (ruleEvaluation.unclearReason != null) {
+                    Text(
+                        text = "UNCLEAR reason: ${ruleEvaluation.unclearReason}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AmberAccent,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
             if (gpuError != null) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(

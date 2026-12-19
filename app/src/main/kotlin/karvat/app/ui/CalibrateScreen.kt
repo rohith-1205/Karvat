@@ -67,6 +67,7 @@ import karvat.core.posture.BedBoxGrab
 import karvat.core.posture.CameraConfig
 import karvat.core.posture.FittedRect
 import karvat.core.posture.FrameMapping
+import karvat.core.posture.LeftSideCalibrationCheck
 import karvat.core.posture.NormalizedBox
 import karvat.core.posture.PersonPicker
 import karvat.core.posture.PoseLandmarkIndex
@@ -93,6 +94,7 @@ private enum class CalibrationStep(val number: Int, val title: String) {
 fun CalibrateRoute(
     configStore: CameraConfigStore,
     runningClockDueAtMs: Long? = null,
+    onCalibrationChanged: () -> Unit = {},
     onBack: () -> Unit,
     onSaved: () -> Unit = onBack
 ) {
@@ -100,17 +102,19 @@ fun CalibrateRoute(
         CalibrateScreen(
             configStore = configStore,
             runningClockDueAtMs = runningClockDueAtMs,
+            onCalibrationChanged = onCalibrationChanged,
             onBack = onBack,
             onSaved = onSaved
         )
     }
 }
 
-/** Three-step bedside calibration screen: phone placement/rotation, bed ROI, and side check. */
+/** Four-step bedside calibration screen: phone placement/rotation, bed ROI, back reference, and left check. */
 @Composable
 fun CalibrateScreen(
     configStore: CameraConfigStore,
     runningClockDueAtMs: Long? = null,
+    onCalibrationChanged: () -> Unit = {},
     onBack: () -> Unit,
     onSaved: () -> Unit = onBack
 ) {
@@ -172,6 +176,9 @@ fun CalibrateScreen(
         val avg = TorsoOrientation.averageNormals(collected)
         if (avg != null) {
             draftConfig = draftConfig.copy(supineNormalRef = avg)
+            posturePipeline.onCalibrationChanged()
+            leftSideCheck.reset()
+            onCalibrationChanged()
             captureStatus = "Captured (${collected.size} frames)"
         } else {
             captureStatus = "Could not see torso — try again or Skip for 2D fallback"
@@ -189,6 +196,7 @@ fun CalibrateScreen(
     val cameraController = remember(poseEngine) { CameraController(context, poseEngine) }
     val previewFrameSize by cameraController.previewFrameSize.collectAsState()
     val posturePipeline = remember { PosturePipeline() }
+    val leftSideCheck = remember { LeftSideCalibrationCheck() }
     val previewView = remember {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FIT_CENTER
@@ -218,9 +226,22 @@ fun CalibrateScreen(
     val coreVis = remember(latestFrame) { bestCoreVisibility(latestFrame) }
     val sideEvaluation = remember(latestFrame, draftConfig) {
         latestFrame?.let { frame ->
-            // Force left/right labels during Step 3 so the caregiver can verify sideSign.
+            // Force left/right labels during calibration so the caregiver can verify sideSign.
             posturePipeline.evaluate(frame, draftConfig.copy(reportLeftRight = true))
         }
+    }
+
+    // Feed each fresh monotonic frame into LeftSideCalibrationCheck while on Step 4.
+    LaunchedEffect(step, latestFrame) {
+        if (step != CalibrationStep.CHECK_LEFT) {
+            leftSideCheck.reset()
+            return@LaunchedEffect
+        }
+        val frame = latestFrame ?: return@LaunchedEffect
+        val eval = sideEvaluation
+        val roll = eval?.features?.takeIf { it.hasRoll }?.rollDeg
+        val minVisPres = eval?.coreMinVisPres ?: 0f
+        leftSideCheck.offer(rollDeg = roll, coreMinVisPres = minVisPres, monotonicTimeMs = frame.timeMs)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -330,18 +351,21 @@ fun CalibrateScreen(
                     isCapturingBack = true
                 },
                 onCheckLeftSide = {
-                    val rollDeg = sideEvaluation?.features?.takeIf { it.hasRoll }?.rollDeg
-                    if (rollDeg != null && kotlin.math.abs(rollDeg) >= 20f) {
-                        draftConfig = draftConfig.copy(sideSign = if (rollDeg >= 0f) 1 else -1)
-                        captureStatus = "Side sign set automatically (${if (draftConfig.sideSign > 0) "+1" else "-1"})"
-                    } else if (rollDeg == null) {
-                        captureStatus = "3D roll unavailable — use Flip side if needed"
-                    } else {
-                        captureStatus = "Roll angle small (${rollDeg.roundToInt()}°) — turn further left"
+                    val nowMono = latestFrame?.timeMs ?: 0L
+                    val result = leftSideCheck.evaluate(nowMono)
+                    if (result.accepted && result.suggestedSideSign != null) {
+                        draftConfig = draftConfig.copy(sideSign = result.suggestedSideSign)
+                        posturePipeline.onCalibrationChanged()
+                        onCalibrationChanged()
                     }
+                    captureStatus = result.message
                 },
                 onFlipSide = {
                     draftConfig = draftConfig.copy(sideSign = -draftConfig.sideSign)
+                    posturePipeline.onCalibrationChanged()
+                    leftSideCheck.reset()
+                    onCalibrationChanged()
+                    captureStatus = "Swapped left/right (${if (draftConfig.sideSign > 0) "+1" else "-1"})"
                 },
                 onToggleReportLeftRight = { enabled ->
                     draftConfig = draftConfig.copy(reportLeftRight = enabled)
@@ -381,6 +405,8 @@ fun CalibrateScreen(
                         isSaving = true
                         scope.launch {
                             configStore.save(draftConfig)
+                            posturePipeline.onCalibrationChanged()
+                            onCalibrationChanged()
                             isSaving = false
                             onSaved()
                         }
@@ -743,14 +769,19 @@ private fun CalibrationControls(
                             .weight(1f)
                             .height(54.dp)
                     ) {
-                        val signLabel = if (draftConfig.sideSign > 0) "+1" else "-1"
                         Text(
-                            text = "Flip ($signLabel)",
+                            text = "Swap left/right",
                             color = Color.White,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
                         )
                     }
                 }
+                Text(
+                    text = "Only if LEFT shows as RIGHT",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 

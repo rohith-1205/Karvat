@@ -62,29 +62,33 @@ class TorsoOrientationTest {
             val cfg = CameraConfig(bedRoi = bedRoi, sideSign = 1, reportLeftRight = true, supineNormalRef = supineRef)
             val imagePose = validImagePose()
 
-            // Back (0 deg) -> SUPINE
-            val backObs = pipeline.process(PoseFrame(1L, listOf(imagePose), 10, "CPU", listOf(supineWorld)), cfg)
+            // Feed 3 steady frames per posture so the default PostureStabilizer leaves "Settling".
+            val backObs = processSteady3d(imagePose, supineWorld, cfg, startTimeMs = 1_000L)
             assertEquals(Posture.SUPINE, backObs.posture)
             assertEquals(Quality.OK, backObs.quality)
             assertNull(backObs.suggestedSide)
 
             // Left side (+90 deg) -> LEFT_SIDE
             val leftWorld = buildWorldPose(spineDir, leftDir, rollDeg = 90f)
-            val leftObs = pipeline.process(PoseFrame(2L, listOf(imagePose), 10, "CPU", listOf(leftWorld)), cfg)
+            pipeline.onCalibrationChanged()
+            val leftObs = processSteady3d(imagePose, leftWorld, cfg, startTimeMs = 5_000L)
             assertEquals(Posture.LEFT_SIDE, leftObs.posture)
             assertEquals(Posture.LEFT_SIDE, leftObs.suggestedSide)
 
             // Right side (-90 deg) -> RIGHT_SIDE
             val rightWorld = buildWorldPose(spineDir, leftDir, rollDeg = -90f)
-            val rightObs = pipeline.process(PoseFrame(3L, listOf(imagePose), 10, "CPU", listOf(rightWorld)), cfg)
+            pipeline.onCalibrationChanged()
+            val rightObs = processSteady3d(imagePose, rightWorld, cfg, startTimeMs = 10_000L)
             assertEquals(Posture.RIGHT_SIDE, rightObs.posture)
             assertEquals(Posture.RIGHT_SIDE, rightObs.suggestedSide)
 
             // With reportLeftRight = false (ModelPolicy default), outputs SIDE + suggestedSide.
             val sideOnlyCfg = cfg.copy(reportLeftRight = false)
-            val sideObs = pipeline.process(PoseFrame(4L, listOf(imagePose), 10, "CPU", listOf(leftWorld)), sideOnlyCfg)
+            pipeline.onCalibrationChanged()
+            val sideObs = processSteady3d(imagePose, leftWorld, sideOnlyCfg, startTimeMs = 15_000L)
             assertEquals(Posture.SIDE, sideObs.posture)
             assertEquals(Posture.LEFT_SIDE, sideObs.suggestedSide)
+            pipeline.onCalibrationChanged()
         }
     }
 
@@ -96,13 +100,18 @@ class TorsoOrientationTest {
         val leftWorld = buildWorldPose(spine, left, 85f)
         val imagePose = validImagePose()
 
-        val normalObs = pipeline.process(
-            PoseFrame(1L, listOf(imagePose), 10, "CPU", listOf(leftWorld)),
-            CameraConfig(bedRoi = bedRoi, sideSign = 1, reportLeftRight = true, supineNormalRef = supineRef)
+        val normalObs = processSteady3d(
+            imagePose,
+            leftWorld,
+            CameraConfig(bedRoi = bedRoi, sideSign = 1, reportLeftRight = true, supineNormalRef = supineRef),
+            startTimeMs = 1_000L
         )
-        val flippedObs = pipeline.process(
-            PoseFrame(2L, listOf(imagePose), 10, "CPU", listOf(leftWorld)),
-            CameraConfig(bedRoi = bedRoi, sideSign = -1, reportLeftRight = true, supineNormalRef = supineRef)
+        pipeline.onCalibrationChanged()
+        val flippedObs = processSteady3d(
+            imagePose,
+            leftWorld,
+            CameraConfig(bedRoi = bedRoi, sideSign = -1, reportLeftRight = true, supineNormalRef = supineRef),
+            startTimeMs = 5_000L
         )
 
         assertEquals(Posture.LEFT_SIDE, normalObs.posture)
@@ -117,10 +126,13 @@ class TorsoOrientationTest {
         val cfg = CameraConfig(bedRoi = bedRoi, sideSign = 1, reportLeftRight = true, supineNormalRef = supineRef)
         val imagePose = validImagePose()
 
+        var t = 1_000L
         for (angle in listOf(40f, -45f, 130f, -150f, 179f)) {
+            pipeline.onCalibrationChanged()
             val world = buildWorldPose(spine, left, rollDeg = angle)
-            val obs = pipeline.process(PoseFrame(1L, listOf(imagePose), 10, "CPU", listOf(world)), cfg)
+            val obs = processSteady3d(imagePose, world, cfg, startTimeMs = t)
             assertEquals(Posture.UNCLEAR, obs.posture, "Expected UNCLEAR for roll=$angle deg")
+            t += 5_000L
         }
     }
 
@@ -132,17 +144,27 @@ class TorsoOrientationTest {
         val supineRef = TorsoOrientation.chestNormal(buildWorldPose(spine, left, 0f))!!
         val cfg = CameraConfig(bedRoi = bedRoi, supineNormalRef = supineRef)
 
-        // Missing world landmarks -> hasRoll = false -> 2D fallback returns SUPINE.
-        val noWorldEval = pipeline.evaluate(PoseFrame(1L, listOf(imagePose), 10, "CPU"), cfg)
+        // Missing world landmarks -> hasRoll = false -> 2D fallback (un-stabilized) returns SUPINE.
+        val fallbackPipeline = PosturePipeline(useStabilizer = false)
+        val noWorldEval = fallbackPipeline.evaluate(PoseFrame(1L, listOf(imagePose), 10, "CPU"), cfg)
         assertFalse(noWorldEval.features!!.hasRoll)
         assertEquals(Posture.SUPINE, noWorldEval.observation.posture)
 
         // Low-visibility world landmarks (oriented 90 deg side) -> ignored -> 2D fallback returns SUPINE.
         val lowVisWorld = buildWorldPose(spine, left, rollDeg = 90f, visibility = 0.2f)
-        val lowVisEval = pipeline.evaluate(PoseFrame(2L, listOf(imagePose), 10, "CPU", listOf(lowVisWorld)), cfg)
+        val lowVisEval = fallbackPipeline.evaluate(PoseFrame(2L, listOf(imagePose), 10, "CPU", listOf(lowVisWorld)), cfg)
         assertFalse(lowVisEval.features!!.hasRoll)
         assertEquals(Posture.SUPINE, lowVisEval.observation.posture)
     }
+
+    private fun processSteady3d(
+        imagePose: List<Landmark>,
+        worldPose: List<Landmark>,
+        cfg: CameraConfig,
+        startTimeMs: Long
+    ) = (0..2).map { idx ->
+        pipeline.process(PoseFrame(startTimeMs + idx * 1_000L, listOf(imagePose), 10, "CPU", listOf(worldPose)), cfg)
+    }.last()
 
     @Test
     fun `LrModel and ModelPolicy refuse models with mismatched feature names or counts`() {

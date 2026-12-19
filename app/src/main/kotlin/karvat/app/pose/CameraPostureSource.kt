@@ -15,7 +15,10 @@ import karvat.core.care.FailurePolicy
 import karvat.core.model.PoseFrame
 import karvat.core.model.PostureObservation
 import karvat.core.posture.CameraConfig
+import karvat.core.posture.DisplayPostureSnapshot
+import karvat.core.posture.DisplayPostureTracker
 import karvat.core.posture.PostureClassifier
+import karvat.core.posture.PostureEvaluation
 import karvat.core.posture.PosturePipeline
 import karvat.core.posture.RuleClassifier
 import karvat.core.time.Clock
@@ -70,6 +73,14 @@ class CameraPostureSource(
     @Volatile
     private var pipeline = PosturePipeline(RuleClassifier())
 
+    private val displayTracker = DisplayPostureTracker()
+
+    @Volatile
+    private var latestCareStateType = karvat.core.care.CareStateType.SETUP
+
+    @Volatile
+    private var latestCareStablePosture = karvat.core.model.Posture.UNCLEAR
+
     @Volatile
     private var policyReportLeftRight = false
 
@@ -110,6 +121,12 @@ class CameraPostureSource(
     private val _latestPickedPoseIndex = MutableStateFlow<Int?>(null)
     val latestPickedPoseIndex: StateFlow<Int?> = _latestPickedPoseIndex.asStateFlow()
 
+    private val _latestEvaluation = MutableStateFlow<PostureEvaluation?>(null)
+    val latestEvaluation: StateFlow<PostureEvaluation?> = _latestEvaluation.asStateFlow()
+
+    private val _displayPosture = MutableStateFlow<DisplayPostureSnapshot?>(null)
+    val displayPosture: StateFlow<DisplayPostureSnapshot?> = _displayPosture.asStateFlow()
+
     @Volatile
     private var latestConfig: CameraConfig = CameraConfig()
     private var configJob: Job? = null
@@ -136,6 +153,28 @@ class CameraPostureSource(
     fun setModelSelection(classifier: PostureClassifier, reportLeftRight: Boolean) {
         pipeline = PosturePipeline(classifier)
         policyReportLeftRight = reportLeftRight
+    }
+
+    /** Clears stabilizer and Home display hold after any calibration change (no float equality check). */
+    fun onCalibrationChanged() {
+        pipeline.onCalibrationChanged()
+        displayTracker.reset()
+        _displayPosture.value = null
+    }
+
+    /** Updates read-only CareEngine snapshot used purely to render Home's "Now seeing" state. */
+    fun updateCareStateForDisplay(
+        stateType: karvat.core.care.CareStateType,
+        stablePosture: karvat.core.model.Posture
+    ) {
+        val enteredViewLost = stateType == karvat.core.care.CareStateType.VIEW_LOST &&
+            latestCareStateType != karvat.core.care.CareStateType.VIEW_LOST
+        latestCareStateType = stateType
+        latestCareStablePosture = stablePosture
+        if (enteredViewLost) {
+            pipeline.onTrackingLost()
+            displayTracker.reset()
+        }
     }
 
     /** Applies user GPU preference, respecting any prior permanent GPU failure on this phone. */
@@ -285,6 +324,16 @@ class CameraPostureSource(
             val evaluation = pipeline.evaluate(frame, effectiveConfig)
             _latestFrame.value = frame
             _latestPickedPoseIndex.value = evaluation.pickedPoseIndex
+            _latestEvaluation.value = evaluation
+            // Use frame.timeMs (monotonic SystemClock.elapsedRealtime) for DisplayPostureTracker,
+            // never wall-clock time. Held display labels are NEVER sent to CareEngine.
+            _displayPosture.value = displayTracker.update(
+                observation = evaluation.observation,
+                careStateType = latestCareStateType,
+                careStablePosture = latestCareStablePosture,
+                unclearReason = evaluation.unclearReason,
+                monotonicTimeMs = frame.timeMs
+            )
             val observation = evaluation.observation.copy(timeMs = clock.now())
             _observations.tryEmit(observation)
         }
@@ -336,6 +385,8 @@ class CameraPostureSource(
 
     private fun unbindCamera() {
         _isActive.value = false
+        pipeline.onTrackingLost()
+        displayTracker.reset()
         cameraController.unbind()
         poseEngine.close()
     }

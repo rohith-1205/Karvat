@@ -232,21 +232,25 @@ class MediaPipePoseEngine(
 
         val poses = result.landmarks().map { poseLandmarks ->
             poseLandmarks.map { lm ->
+                val vis = lm.visibility().orElse(0f)
                 Landmark(
                     x = lm.x(),
                     y = lm.y(),
-                    visibility = lm.visibility().orElse(0f),
-                    z = lm.z()
+                    visibility = vis,
+                    z = lm.z(),
+                    presence = lm.presence().orElse(vis)
                 )
             }
         }
         val worldPoses = result.worldLandmarks().map { poseLandmarks ->
             poseLandmarks.map { lm ->
+                val vis = lm.visibility().orElse(0f)
                 Landmark(
                     x = lm.x(),
                     y = lm.y(),
-                    visibility = lm.visibility().orElse(0f),
-                    z = lm.z()
+                    visibility = vis,
+                    z = lm.z(),
+                    presence = lm.presence().orElse(vis)
                 )
             }
         }

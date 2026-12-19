@@ -64,4 +64,40 @@ object PostureConfig {
 
     /** Minimum bed ROI width/height fraction enforced while dragging corners (starting value — tune on real data). */
     const val MIN_BED_ROI_SIZE = 0.15f
+
+    /** Number of recent valid 3D roll samples kept by PostureStabilizer (starting value — tune on real blanket clips). */
+    const val STABILIZER_BUFFER_SIZE = 5
+
+    /** Minimum fresh valid roll samples required before PostureStabilizer leaves "Settling" (starting value — tune on real blanket clips). */
+    const val STABILIZER_MIN_SAMPLES = 3
+
+    /** Consecutive invalid frames that clear the stabilizer buffer and show Unclear (starting value — tune on real blanket clips). */
+    const val STABILIZER_MAX_CONSECUTIVE_INVALID = 3
+
+    /** Monotonic milliseconds without a valid frame before clearing the buffer and marking stale (starting value — tune on real blanket clips). */
+    const val STABILIZER_MAX_STALE_MS = 5_000L
+
+    /** Maximum circular std-dev in degrees before treating roll as covered or unsteady (starting value — tune on real blanket clips). */
+    const val STABILIZER_MAX_CIRCULAR_STD_DEG = 20f
+
+    /** Minimum mean of min(visibility, presence) across shoulders and hips for 3D roll (starting value — tune on real blanket clips). */
+    const val MIN_CORE_VIS_3D = 0.55f
+
+    /** Minimum valid frames required for "Check left side" in calibration (starting value — tune on real blanket clips). */
+    const val CALIBRATION_LEFT_MIN_SAMPLES = 3
+
+    /** Minimum monotonic duration spanned by "Check left side" samples (starting value — tune on real blanket clips). */
+    const val CALIBRATION_LEFT_MIN_DURATION_MS = 2_000L
+
+    /** Minimum |medoid roll| in degrees accepted as steady left side in calibration (starting value — tune on real blanket clips). */
+    const val CALIBRATION_LEFT_MIN_ROLL_DEG = 55f
+
+    /** Roll magnitude below which calibration prompts the user to turn onto their left side first (starting value — tune on real blanket clips). */
+    const val CALIBRATION_LEFT_LOW_ROLL_DEG = 45f
+
+    /** Maximum circular std-dev in degrees allowed for "Check left side" acceptance (starting value — tune on real blanket clips). */
+    const val CALIBRATION_LEFT_MAX_STD_DEG = 15f
+
+    /** Normalized hip-midpoint jump above which the stabilizer resets for a new patient (starting value — tune on real blanket clips). */
+    const val PATIENT_MATCH_MAX_DIST = 0.25f
 }

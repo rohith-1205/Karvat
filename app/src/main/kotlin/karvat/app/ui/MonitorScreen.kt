@@ -102,6 +102,7 @@ import karvat.core.model.PoseFrame
 import karvat.core.model.Posture
 import karvat.core.model.PostureObservation
 import karvat.core.posture.CameraConfig
+import karvat.core.posture.DisplayPostureSnapshot
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -160,6 +161,7 @@ fun MonitorScreen(
     val previewFrameSize by viewModel.previewFrameSize.collectAsState()
     val latestFrame by viewModel.latestFrame.collectAsState()
     val latestPickedPoseIndex by viewModel.latestPickedPoseIndex.collectAsState()
+    val displayPosture by viewModel.displayPosture.collectAsState()
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -372,6 +374,7 @@ fun MonitorScreen(
                 PostureStatusCard(
                     careState = careState,
                     latestObservation = latestObservation,
+                    displayPosture = displayPosture,
                     showRecalibrate = sourceMode == InputSourceMode.CAMERA &&
                         (careState.type == CareStateType.VIEW_LOST ||
                             latestObservation?.posture?.isValid == false),
@@ -914,11 +917,17 @@ private fun CountdownHeroCard(
 private fun PostureStatusCard(
     careState: CareState,
     latestObservation: PostureObservation?,
+    displayPosture: DisplayPostureSnapshot? = null,
     showRecalibrate: Boolean = false,
     onRecalibrateClick: () -> Unit = {}
 ) {
-    val shownPosture = latestObservation?.posture ?: careState.currentPosture
-    val accent = postureColor(shownPosture)
+    val isViewLost = careState.type == CareStateType.VIEW_LOST
+    val mainPosture = when {
+        isViewLost -> Posture.UNCLEAR
+        careState.type == CareStateType.SETUP -> latestObservation?.posture ?: Posture.NO_PERSON
+        else -> careState.currentPosture
+    }
+    val accent = if (isViewLost) CoralAlert else postureColor(mainPosture)
     val confPct = ((latestObservation?.confidence ?: 0f) * 100f).roundToInt()
 
     Surface(
@@ -942,7 +951,7 @@ private fun PostureStatusCard(
                     border = BorderStroke(1.dp, accent.copy(alpha = 0.4f))
                 ) {
                     PostureSilhouette(
-                        posture = shownPosture,
+                        posture = mainPosture,
                         tint = accent,
                         size = 64.dp,
                         modifier = Modifier.padding(6.dp)
@@ -951,44 +960,89 @@ private fun PostureStatusCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Current posture",
+                        text = if (isViewLost) "Camera view" else "Stable position",
                         style = MaterialTheme.typography.labelLarge,
                         color = TextSecondary
                     )
                     Text(
-                        text = postureDisplayLabel(shownPosture),
+                        text = if (isViewLost) "View lost" else postureDisplayLabel(mainPosture),
                         style = MaterialTheme.typography.headlineMedium,
                         color = accent,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 2
                     )
-                    val confirmedLabel = if (careState.type == CareStateType.SETUP) {
-                        "Waiting for first valid posture"
-                    } else {
-                        "Confirmed: ${postureDisplayLabel(careState.currentPosture)}"
+                    val subtitle = when {
+                        isViewLost -> careState.viewLostReason ?: "Check camera view"
+                        careState.type == CareStateType.SETUP -> "Waiting for first valid posture"
+                        else -> "Confirmed by CareEngine"
                     }
                     Text(
-                        text = confirmedLabel,
+                        text = subtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary
                     )
                 }
 
                 Text(
-                    text = if (latestObservation != null) "$confPct%" else "--",
+                    text = if (latestObservation != null && latestObservation.posture.isValid && !isViewLost) {
+                        "$confPct%"
+                    } else {
+                        "--"
+                    },
                     style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
                     color = accent,
                     fontWeight = FontWeight.Bold
                 )
             }
 
-            if (latestObservation != null && !latestObservation.posture.isValid) {
-                Text(
-                    text = "Reason: ${latestObservation.quality.name.replace('_', ' ').lowercase(Locale.US)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = AmberAccent,
-                    fontWeight = FontWeight.SemiBold
-                )
+            if (!isViewLost) {
+                val nowLabel = displayPosture?.nowSeeingLabel
+                    ?: latestObservation?.let { postureDisplayLabel(it.posture) }
+                    ?: "--"
+                val isDimmed = displayPosture?.isDimmedLowConfidence == true
+                val showDot = displayPosture?.showLowConfidenceDot == true
+                val lastStable = displayPosture?.lastStablePosture
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (showDot) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(AmberAccent, CircleShape)
+                                .semantics { contentDescription = "Low confidence" }
+                        )
+                    }
+                    Text(
+                        text = "Now seeing: $nowLabel",
+                        modifier = Modifier
+                            .weight(1f)
+                            .alpha(if (isDimmed) 0.55f else 1.0f),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (displayPosture?.nowSeeingPosture == Posture.UNCLEAR) {
+                            AmberAccent
+                        } else {
+                            TextPrimary
+                        },
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (showDot) {
+                        Text(
+                            text = "low confidence",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AmberAccent
+                        )
+                    }
+                }
+                if (lastStable != null) {
+                    Text(
+                        text = "Last stable: ${postureDisplayLabel(lastStable)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                }
             }
 
             if (showRecalibrate) {

@@ -136,10 +136,21 @@ object TorsoOrientation {
         return PersonPicker.meanCoreVisibility(worldPose) >= PostureConfig.MIN_WORLD_CORE_VIS
     }
 
+    /** Mean of min(visibility, presence) across left/right shoulders and left/right hips. */
+    fun meanCoreMinVisPresence(worldPose: List<Landmark>): Float {
+        if (worldPose.size < PoseLandmarkIndex.MIN_REQUIRED_LANDMARKS) return 0f
+        val sum = worldPose[PoseLandmarkIndex.LEFT_SHOULDER].minVisibilityPresence() +
+            worldPose[PoseLandmarkIndex.RIGHT_SHOULDER].minVisibilityPresence() +
+            worldPose[PoseLandmarkIndex.LEFT_HIP].minVisibilityPresence() +
+            worldPose[PoseLandmarkIndex.RIGHT_HIP].minVisibilityPresence()
+        return sum / CORE_LANDMARK_COUNT
+    }
+
     private fun projectOntoPlane(vector: Vec3, unitNormal: Vec3): Vec3? =
         (vector - unitNormal * vector.dot(unitNormal)).normalized()
 
     private fun Landmark.toVec3(): Vec3 = Vec3(x, y, z)
 
+    private const val CORE_LANDMARK_COUNT = 4f
     private const val RAD_TO_DEG = 180.0 / PI
 }

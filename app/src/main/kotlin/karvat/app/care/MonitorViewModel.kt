@@ -48,6 +48,8 @@ import karvat.core.model.PoseFrame
 import karvat.core.model.Posture
 import karvat.core.model.PostureObservation
 import karvat.core.posture.CameraConfig
+import karvat.core.posture.DisplayPostureSnapshot
+import karvat.core.posture.PostureEvaluation
 import karvat.core.posture.RuleClassifier
 import karvat.core.time.SystemTimeClock
 import kotlinx.coroutines.Job
@@ -192,6 +194,8 @@ class MonitorViewModel(
     val previewFrameSize: StateFlow<Pair<Int, Int>> = cameraSource.previewFrameSize
     val latestFrame: StateFlow<PoseFrame?> = cameraSource.latestFrame
     val latestPickedPoseIndex: StateFlow<Int?> = cameraSource.latestPickedPoseIndex
+    val latestEvaluation: StateFlow<PostureEvaluation?> = cameraSource.latestEvaluation
+    val displayPosture: StateFlow<DisplayPostureSnapshot?> = cameraSource.displayPosture
     val fakeSelectedPosture: StateFlow<Posture> = fakeSource.selectedPosture
     val voiceAvailability: StateFlow<VoiceAvailability> = speaker.availability
     val perfSnapshot: StateFlow<PerfSnapshot> = perfMonitor.snapshot
@@ -275,6 +279,11 @@ class MonitorViewModel(
     /** Shares the active CameraPostureSource binding with Home's live camera card. */
     fun attachHomePreview(previewView: PreviewView?) {
         cameraSource.attachPreview(previewView)
+    }
+
+    /** Clears PostureStabilizer and display hold directly after any calibration action. */
+    fun onCalibrationChanged() {
+        cameraSource.onCalibrationChanged()
     }
 
     fun onCameraPermissionResult(granted: Boolean) {
@@ -597,6 +606,7 @@ class MonitorViewModel(
         stateForwardJob = viewModelScope.launch {
             session.state.collect { newState ->
                 _careState.value = newState
+                cameraSource.updateCareStateForDisplay(newState.type, newState.currentPosture)
                 if (newState.alertLevel < 3) {
                     haptics.stop()
                 }

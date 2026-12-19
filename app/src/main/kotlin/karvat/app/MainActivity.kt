@@ -292,8 +292,10 @@ private fun MainMonitorFlow(
             runningClockDueAtMs = careState.dueAt.takeIf {
                 careState.type != CareStateType.SETUP && careState.type != CareStateType.PAUSED
             },
+            onCalibrationChanged = monitorViewModel::onCalibrationChanged,
             onBack = { subScreen = calibrateReturnScreen },
             onSaved = {
+                monitorViewModel.onCalibrationChanged()
                 scope.launch {
                     preferencesStore.markCalibrated()
                     subScreen = calibrateReturnScreen

@@ -41,6 +41,16 @@ jobs:
           chmod +x gradlew
           ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
 
+      - name: Verify debug APK bundles pose_landmarker_lite.task
+        run: |
+          APK_FILE=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
+          echo "Checking bundled asset inside: $APK_FILE"
+          unzip -l "$APK_FILE" | grep "assets/pose_landmarker_lite.task" || {
+            echo "ERROR: assets/pose_landmarker_lite.task missing from built debug APK!"
+            exit 1
+          }
+          echo "OK: assets/pose_landmarker_lite.task is bundled in debug APK."
+
       - name: Verify merged manifest has no INTERNET permission
         run: |
           MANIFESTS=$(find app/build/intermediates -type f \( -path "*merged_manifest*" -o -path "*packaged_manifests*" \) -path "*debug*" -name "AndroidManifest.xml")
