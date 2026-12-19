@@ -1,5 +1,6 @@
 package karvat.core.posture
 
+import karvat.core.Config
 import karvat.core.model.Posture
 import kotlin.math.exp
 
@@ -10,23 +11,39 @@ import kotlin.math.exp
  */
 class LrClassifier(private val model: LrModel) : PostureClassifier {
 
+    override val minConfidence: Float = model.minConfidence.coerceIn(
+        Config.LR_MIN_CONFIDENCE_FLOOR,
+        Config.LR_MIN_CONFIDENCE_CEIL
+    )
+
     override fun classify(f: Features, config: CameraConfig): Pair<Posture, Float> {
+        val result = classifyWithSuggestion(f, config)
+        return result.posture to result.confidence
+    }
+
+    override fun classifyWithSuggestion(f: Features, config: CameraConfig): ClassificationResult {
         val probs = probabilities(f, config)
         val pSupine = probs[Posture.SUPINE] ?: 0f
         val pLeft = probs[Posture.LEFT_SIDE] ?: 0f
         val pRight = probs[Posture.RIGHT_SIDE] ?: 0f
+        val guessedSide = if (pLeft >= pRight) Posture.LEFT_SIDE else Posture.RIGHT_SIDE
 
         if (!config.reportLeftRight) {
             val pSide = pLeft + pRight
             return if (pSupine >= pSide) {
-                Posture.SUPINE to pSupine
+                ClassificationResult(Posture.SUPINE, pSupine, suggestedSide = null)
             } else {
-                Posture.SIDE to pSide
+                ClassificationResult(Posture.SIDE, pSide, suggestedSide = guessedSide)
             }
         }
 
-        return probs.maxByOrNull { it.value }?.let { it.key to it.value }
-            ?: (Posture.UNCLEAR to 0f)
+        val best = probs.maxByOrNull { it.value } ?: return ClassificationResult(Posture.UNCLEAR, 0f, null)
+        val suggested = if (best.key == Posture.LEFT_SIDE || best.key == Posture.RIGHT_SIDE) {
+            best.key
+        } else {
+            null
+        }
+        return ClassificationResult(best.key, best.value, suggestedSide = suggested)
     }
 
     /** Returns per-class softmax probabilities for [f] aligned with [config.sideSign]. */

@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
 /**
  * Live on-device posture source: CameraController -> MediaPipePoseEngine -> PosturePipeline.
  * Handles runtime camera busy/disconnected retries (every 10 s), permission loss (no retry loop),
- * thermal throttling/pauses, ModelPolicy left/right flag, and CPU/GPU switching.
+ * non-crashing pose-engine errors, thermal throttling/pauses, and CPU/GPU delegate switching.
  */
 class CameraPostureSource(
     context: Context,
@@ -48,12 +48,19 @@ class CameraPostureSource(
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    private val _poseEngineError = MutableStateFlow<String?>(null)
     private val poseEngine = MediaPipePoseEngine(
         context = appContext,
         useGpu = false,
         onGpuFallback = { msg ->
             _backend.value = MediaPipePoseEngine.BACKEND_CPU
             _runtimeNotice.tryEmit(FailureKind.GPU_DELEGATE_FAILED to msg)
+        },
+        onError = { reason ->
+            _poseEngineError.value = reason
+            _cameraError.value = reason
+            _isActive.value = false
+            _runtimeNotice.tryEmit(FailureKind.CAMERA_DISCONNECTED to reason)
         }
     )
     private val cameraController = CameraController(appContext, poseEngine, configStore)
@@ -90,6 +97,10 @@ class CameraPostureSource(
     private val _backend = MutableStateFlow(MediaPipePoseEngine.BACKEND_CPU)
     val backend: StateFlow<String> = _backend.asStateFlow()
 
+    val requestedBackend: StateFlow<String> = poseEngine.requestedBackendFlow
+    val activeBackend: StateFlow<String> = poseEngine.activeBackendFlow
+    val lastGpuError: StateFlow<String?> = poseEngine.lastGpuErrorFlow
+
     @Volatile
     private var latestConfig: CameraConfig = CameraConfig()
     private var configJob: Job? = null
@@ -99,6 +110,7 @@ class CameraPostureSource(
     private var demoMode = initialDemoMode
     private var thermalMultiplier = 1
     private var thermalPaused = false
+    private var desiredGpu = false
 
     init {
         applyEffectiveSampleInterval()
@@ -114,6 +126,16 @@ class CameraPostureSource(
     fun setModelSelection(classifier: PostureClassifier, reportLeftRight: Boolean) {
         pipeline = PosturePipeline(classifier)
         policyReportLeftRight = reportLeftRight
+    }
+
+    /** Applies user GPU preference, respecting any prior permanent GPU failure on this phone. */
+    fun setGpuPreference(preferGpu: Boolean, gpuBlockedMessage: String?) {
+        val nextGpu = preferGpu && gpuBlockedMessage == null
+        if (desiredGpu == nextGpu) return
+        desiredGpu = nextGpu
+        if (started && _isActive.value) {
+            switchBackend(nextGpu)
+        }
     }
 
     /** Applies thermal interval multiplier (`1` normal, `2` warm/MODERATE). */
@@ -139,8 +161,9 @@ class CameraPostureSource(
         }
     }
 
-    /** Switches MediaPipe delegate between CPU and GPU for live benchmarking. */
+    /** Switches MediaPipe delegate between CPU and GPU immediately. */
     fun switchBackend(useGpu: Boolean): Boolean {
+        desiredGpu = useGpu
         val ok = poseEngine.switchBackend(useGpu)
         _backend.value = poseEngine.backend
         return ok
@@ -219,6 +242,7 @@ class CameraPostureSource(
         }
 
         _permissionMissing.value = false
+        _poseEngineError.value = null
         _cameraError.value = null
         retryJob?.cancel()
         retryJob = null
@@ -230,8 +254,19 @@ class CameraPostureSource(
                 .copy(timeMs = clock.now())
             _observations.tryEmit(observation)
         }
+
+        if (_poseEngineError.value != null) {
+            // Pose engine failed to start (e.g. missing asset); keep VIEW_LOST without crashing.
+            _isActive.value = false
+            return
+        }
+
+        if (desiredGpu && poseEngine.backend != MediaPipePoseEngine.BACKEND_GPU) {
+            poseEngine.switchBackend(requestGpu = true)
+        }
         _backend.value = poseEngine.backend
         applyEffectiveSampleInterval()
+
         cameraController.bind(
             lifecycleOwner = owner,
             previewView = null,

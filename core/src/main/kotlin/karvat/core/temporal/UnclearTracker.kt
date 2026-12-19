@@ -69,6 +69,14 @@ class UnclearTracker(
         return UnclearSignal.NONE
     }
 
+    /** Marks view as lost due to an external camera/thermal failure so valid frames trigger VIEW_RESTORED. */
+    fun markViewLost() {
+        invalidFlags.clear()
+        invalidCount = 0
+        highInvalidSinceMs = null
+        isViewLost = true
+    }
+
     /** Resets sliding window and lost-view state. */
     fun reset() {
         invalidFlags.clear()

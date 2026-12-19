@@ -164,7 +164,12 @@ class Speaker(context: Context) {
             }
 
             is CareEvent.ViewLost -> {
-                val text = event.reason ?: resContext.getString(R.string.tts_unclear, patientAlias)
+                val text = when (event.reason) {
+                    "Camera off: app not visible" ->
+                        "Camera paused. Keep Karvat open to keep watching."
+                    null -> resContext.getString(R.string.tts_unclear, patientAlias)
+                    else -> event.reason
+                }
                 speak(text = text, voice = voice, useAlarmStream = false)
             }
 

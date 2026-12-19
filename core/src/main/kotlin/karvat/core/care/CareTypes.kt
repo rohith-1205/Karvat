@@ -27,6 +27,7 @@ data class CareState(
     val type: CareStateType = CareStateType.SETUP,
     val currentPosture: Posture = Posture.UNCLEAR,
     val detectedPosture: Posture? = null,
+    val suggestedSide: Posture? = null,
     val lastConfirmedAt: Long = 0L,
     val dueAt: Long = 0L,
     val alertLevel: Int = 0,
@@ -49,7 +50,8 @@ sealed class CareEvent {
 
     data class ChangeDetected(
         val to: Posture,
-        val at: Long
+        val at: Long,
+        val suggestedSide: Posture? = null
     ) : CareEvent()
 
     data class AlertFired(

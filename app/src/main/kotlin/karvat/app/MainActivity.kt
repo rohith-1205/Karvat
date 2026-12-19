@@ -44,6 +44,7 @@ import karvat.app.ui.MonitorRoute
 import karvat.app.ui.SettingsScreen
 import karvat.app.ui.StatsScreen
 import karvat.app.ui.theme.KarvatTheme
+import karvat.core.care.CareStateType
 import kotlinx.coroutines.launch
 
 private enum class AppSubScreen {
@@ -170,8 +171,15 @@ private fun MainMonitorFlow(
     val voiceAvailability by monitorViewModel.voiceAvailability.collectAsState()
     val selectedModel by monitorViewModel.selectedModel.collectAsState()
     val forceLrInDebug by monitorViewModel.forceLrInDebug.collectAsState()
+    val careState by monitorViewModel.careState.collectAsState()
+    val requestedBackend by monitorViewModel.requestedBackend.collectAsState()
+    val activeBackend by monitorViewModel.activeBackend.collectAsState()
+    val preferGpu by monitorViewModel.preferGpu.collectAsState()
+    val lastGpuError by monitorViewModel.lastGpuError.collectAsState()
+    val gpuBlockedMessage by monitorViewModel.gpuBlockedMessage.collectAsState()
 
     var subScreen by remember { mutableStateOf(AppSubScreen.NONE) }
+    var calibrateReturnScreen by remember { mutableStateOf(AppSubScreen.SETTINGS) }
 
     // Pause monitoring cleanly on app background / screen lock and re-check view on return.
     DisposableEffect(lifecycleOwner) {
@@ -209,6 +217,10 @@ private fun MainMonitorFlow(
             onOpenStats = { subScreen = AppSubScreen.STATS },
             onOpenSettings = { subScreen = AppSubScreen.SETTINGS },
             onOpenHistory = { subScreen = AppSubScreen.HISTORY },
+            onOpenCalibrate = {
+                calibrateReturnScreen = AppSubScreen.NONE
+                subScreen = AppSubScreen.CALIBRATE
+            },
             onBackToSetup = { subScreen = AppSubScreen.SETTINGS }
         )
         AppSubScreen.HISTORY -> HistoryScreen(
@@ -227,6 +239,11 @@ private fun MainMonitorFlow(
             selectedModel = selectedModel,
             loadedModelState = monitorViewModel.loadedModelState,
             forceLrInDebug = forceLrInDebug,
+            requestedBackend = requestedBackend,
+            activeBackend = activeBackend,
+            preferGpu = preferGpu,
+            gpuError = lastGpuError ?: gpuBlockedMessage,
+            gpuBlocked = gpuBlockedMessage != null,
             onSelectSource = { mode ->
                 scope.launch { preferencesStore.setSourceMode(mode) }
             },
@@ -240,12 +257,16 @@ private fun MainMonitorFlow(
             onToggleForceLrDebug = { enabled ->
                 scope.launch { preferencesStore.setForceLrInDebug(enabled) }
             },
+            onToggleGpu = monitorViewModel::setGpuEnabled,
             onToggleDemoMode = { enabled ->
                 scope.launch { preferencesStore.setDemoMode(enabled) }
             },
             onOpenStats = { subScreen = AppSubScreen.STATS },
             onOpenCarePlan = { subScreen = AppSubScreen.CARE_PLAN },
-            onOpenCalibrate = { subScreen = AppSubScreen.CALIBRATE },
+            onOpenCalibrate = {
+                calibrateReturnScreen = AppSubScreen.SETTINGS
+                subScreen = AppSubScreen.CALIBRATE
+            },
             onOpenPoseDebug = { subScreen = AppSubScreen.POSE_DEBUG },
             onOpenDataset = { subScreen = AppSubScreen.DATASET },
             onOpenTrials = { subScreen = AppSubScreen.TRIALS },
@@ -265,16 +286,20 @@ private fun MainMonitorFlow(
         )
         AppSubScreen.CALIBRATE -> CalibrateRoute(
             configStore = configStore,
-            onBack = { subScreen = AppSubScreen.SETTINGS },
+            runningClockDueAtMs = careState.dueAt.takeIf {
+                careState.type != CareStateType.SETUP && careState.type != CareStateType.PAUSED
+            },
+            onBack = { subScreen = calibrateReturnScreen },
             onSaved = {
                 scope.launch {
                     preferencesStore.markCalibrated()
-                    subScreen = AppSubScreen.SETTINGS
+                    subScreen = calibrateReturnScreen
                 }
             }
         )
         AppSubScreen.POSE_DEBUG -> DebugPoseRoute(
             configStore = configStore,
+            preferencesStore = preferencesStore,
             onBack = { subScreen = AppSubScreen.SETTINGS }
         )
         AppSubScreen.DATASET -> DebugDatasetRoute(

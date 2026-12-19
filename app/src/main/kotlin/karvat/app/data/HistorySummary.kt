@@ -125,11 +125,13 @@ fun buildHistoryTimeline(
     }
 
     val statusItems = events.mapNotNull { entity ->
-        if (entity.type != TYPE_PAUSED || entity.evidence.isNullOrBlank()) return@mapNotNull null
+        val showStatus = (entity.type == TYPE_PAUSED || entity.type == TYPE_VIEW_LOST) &&
+            !entity.evidence.isNullOrBlank()
+        if (!showStatus) return@mapNotNull null
         HistoryTimelineItem.StatusRow(
             id = entity.id,
             timestampMs = entity.detectedAt,
-            label = entity.evidence
+            label = entity.evidence!!
         )
     }
 

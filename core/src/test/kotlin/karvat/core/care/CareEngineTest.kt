@@ -394,6 +394,111 @@ class CareEngineTest {
         job.cancel()
     }
 
+    @Test
+    fun `alertsStillFireWhileCalibrating`() = runBlocking {
+        val clock = FakeClock(start = 0L)
+        val engine = CareEngine(clock, demoPlan)
+        val events = mutableListOf<CareEvent>()
+        val job = collectEvents(engine, events)
+
+        engine.start(Posture.SUPINE)
+        engine.pause()
+        engine.resume()
+        assertEquals(CareStateType.CALIBRATING, engine.state.value.type)
+
+        clock.advance(CareConfig.DEMO_INTERVAL)
+        engine.onTick()
+        assertEquals(1, engine.state.value.alertLevel)
+        assertTrue(events.any { it is CareEvent.AlertFired && it.level == 1 })
+
+        clock.advance(CareConfig.ALERT_L2_AFTER_DEMO)
+        engine.onTick()
+        assertEquals(2, engine.state.value.alertLevel)
+        assertTrue(events.any { it is CareEvent.AlertFired && it.level == 2 })
+
+        job.cancel()
+    }
+
+    @Test
+    fun `unclearDuringCalibratingLeadsToViewLost`() = runBlocking {
+        val clock = FakeClock(start = 0L)
+        val engine = CareEngine(clock, demoPlan)
+        val events = mutableListOf<CareEvent>()
+        val job = collectEvents(engine, events)
+
+        engine.start(Posture.SUPINE)
+        val originalDueAt = engine.state.value.dueAt
+        engine.pause()
+        engine.resume()
+        assertEquals(CareStateType.CALIBRATING, engine.state.value.type)
+
+        engine.feed(clock, Posture.UNCLEAR, seconds = 25, everyMs = 1_000L, tickEachStep = true)
+        assertEquals(CareStateType.VIEW_LOST, engine.state.value.type)
+        assertEquals(originalDueAt, engine.state.value.dueAt)
+        assertTrue(events.any { it is CareEvent.ViewLost })
+
+        job.cancel()
+    }
+
+    @Test
+    fun `rejectedPostureIsNotPromptedAgainImmediately`() = runBlocking {
+        val clock = FakeClock(start = 0L)
+        val engine = CareEngine(clock, demoPlan)
+        val events = mutableListOf<CareEvent>()
+        val job = collectEvents(engine, events)
+
+        engine.start(Posture.SUPINE)
+        engine.feed(clock, Posture.LEFT_SIDE, seconds = 15, everyMs = 1_000L)
+        assertEquals(CareStateType.CHANGE_DETECTED, engine.state.value.type)
+
+        engine.reject()
+        assertEquals(CareStateType.MONITORING, engine.state.value.type)
+        val promptCountAfterReject = events.count { it is CareEvent.ChangeDetected }
+
+        // Immediately seeing the same LEFT_SIDE posture again must NOT nag.
+        engine.feed(clock, Posture.LEFT_SIDE, seconds = 15, everyMs = 1_000L)
+        assertEquals(CareStateType.MONITORING, engine.state.value.type)
+        assertEquals(promptCountAfterReject, events.count { it is CareEvent.ChangeDetected })
+
+        // After the 30 s demo cooldown passes, LEFT_SIDE may prompt again.
+        clock.advance(CareConfig.SUPPRESS_SAME_POSTURE_DEMO_MS)
+        engine.feed(clock, Posture.LEFT_SIDE, seconds = 15, everyMs = 1_000L)
+        assertEquals(CareStateType.CHANGE_DETECTED, engine.state.value.type)
+        assertEquals(promptCountAfterReject + 1, events.count { it is CareEvent.ChangeDetected })
+
+        job.cancel()
+    }
+
+    @Test
+    fun `demoModeUsesSixtySecondGraceWhileCareModeUsesPlanGrace`() = runBlocking {
+        val demoClock = FakeClock(start = 0L)
+        val demoEngine = CareEngine(demoClock, demoPlan)
+        val demoEvents = mutableListOf<CareEvent>()
+        val demoJob = collectEvents(demoEngine, demoEvents)
+
+        demoEngine.start(Posture.SUPINE)
+        // dueAt = 30s; GRACE_DEMO_MS = 60s -> MISSED only after 90s.
+        demoClock.advance(CareConfig.DEMO_INTERVAL + CareConfig.GRACE_DEMO_MS)
+        demoEngine.onTick()
+        assertTrue(demoEvents.none { it is CareEvent.TurnRecorded && it.evidence == Evidence.MISSED })
+
+        demoClock.advance(1L)
+        demoEngine.onTick()
+        assertEquals(1, demoEvents.count { it is CareEvent.TurnRecorded && it.evidence == Evidence.MISSED })
+        demoJob.cancel()
+
+        val careClock = FakeClock(start = 0L)
+        val careEngine = CareEngine(careClock, carePlan)
+        val careEvents = mutableListOf<CareEvent>()
+        val careJob = collectEvents(careEngine, careEvents)
+
+        careEngine.start(Posture.SUPINE)
+        careClock.advance((carePlan.intervalMin + carePlan.graceMin) * CareConfig.MS_PER_MINUTE + 1L)
+        careEngine.onTick()
+        assertEquals(1, careEvents.count { it is CareEvent.TurnRecorded && it.evidence == Evidence.MISSED })
+        careJob.cancel()
+    }
+
     private fun kotlinx.coroutines.CoroutineScope.collectEvents(
         engine: CareEngine,
         sink: MutableList<CareEvent>

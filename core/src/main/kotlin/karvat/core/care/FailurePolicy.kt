@@ -62,9 +62,12 @@ object FailurePolicy {
         )
 
         FailureKind.APP_NOT_VISIBLE -> FailureAction(
+            enterViewLost = true,
+            statusMessage = "Camera off: app not visible",
             pauseSource = true,
-            historyPausedNote = "Paused: app not visible",
-            recalibrateOnReturn = true
+            historyPausedNote = "Camera off: app not visible",
+            speakOnce = true,
+            recalibrateOnReturn = false
         )
     }
 }

@@ -152,14 +152,21 @@ fun DatasetScreen(
     var latestFrame by remember { mutableStateOf<PoseFrame?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
 
-    val poseEngine = remember { MediaPipePoseEngine(context, useGpu = false) }
+    val poseEngine = remember {
+        MediaPipePoseEngine(
+            context = context,
+            useGpu = false,
+            onError = { reason -> cameraError = reason }
+        )
+    }
     val cameraController = remember(poseEngine, configStore) {
         CameraController(context, poseEngine, configStore)
     }
+    val previewFrameSize by cameraController.previewFrameSize.collectAsState()
     val posturePipeline = remember { PosturePipeline() }
     val previewView = remember {
         PreviewView(context).apply {
-            scaleType = PreviewView.ScaleType.FILL_CENTER
+            scaleType = PreviewView.ScaleType.FIT_CENTER
         }
     }
 
@@ -334,11 +341,15 @@ fun DatasetScreen(
             BedRoiOverlay(
                 bedRoi = savedConfig.bedRoi,
                 extraRotationDegrees = savedConfig.extraRotationDeg,
+                frameWidth = previewFrameSize.first,
+                frameHeight = previewFrameSize.second,
                 modifier = Modifier.fillMaxSize()
             )
             PoseSkeletonOverlay(
                 poses = latestFrame?.poses.orEmpty(),
                 extraRotationDegrees = savedConfig.extraRotationDeg,
+                frameWidth = previewFrameSize.first,
+                frameHeight = previewFrameSize.second,
                 modifier = Modifier.fillMaxSize()
             )
 

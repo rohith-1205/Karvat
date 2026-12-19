@@ -47,6 +47,15 @@ object CareConfig {
     /** Turning interval used when CarePlan.demoMode is enabled (30 s). */
     const val DEMO_INTERVAL = 30_000L
 
+    /** Grace period after dueAt before recording MISSED in demo mode (60 s). */
+    const val GRACE_DEMO_MS = 60_000L
+
+    /** Cooldown before re-prompting the same rejected/timed-out posture in care mode (5 min). */
+    const val SUPPRESS_SAME_POSTURE_CARE_MS = 5 * MS_PER_MINUTE
+
+    /** Cooldown before re-prompting the same rejected/timed-out posture in demo mode (30 s). */
+    const val SUPPRESS_SAME_POSTURE_DEMO_MS = 30_000L
+
     /** Number of recent valid observations held by the debouncer sliding window. */
     const val DEBOUNCE_WINDOW = 5
 

@@ -32,7 +32,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import karvat.app.camera.CameraConfigStore
 import karvat.app.ui.theme.AmberAccent
 import karvat.app.ui.theme.CoralAlert
 import karvat.app.ui.theme.Mint
@@ -44,9 +43,10 @@ import karvat.app.ui.theme.PostureViolet
 import karvat.core.model.Landmark
 import karvat.core.model.Posture
 import karvat.core.posture.BedRoi
+import karvat.core.posture.FrameMapping
 import karvat.core.posture.PostureConfig
 
-/** Normalized [0..1] rectangle in camera-preview coordinates. */
+/** Normalized [0..1] rectangle in fitted preview-image coordinates. */
 data class NormalizedRect(
     val left: Float,
     val top: Float,
@@ -54,7 +54,7 @@ data class NormalizedRect(
     val bottom: Float
 )
 
-/** Shared camera-permission wrapper used by both calibration and pose debug screens. */
+/** Shared camera-permission wrapper used by calibration, dataset, and pose debug screens. */
 @Composable
 fun CameraAccessGate(
     onBack: () -> Unit,
@@ -137,69 +137,98 @@ private fun CameraPermissionScreen(
     }
 }
 
-/** Draws detected MediaPipe pose skeletons aligned with the unrotated PreviewView. */
+/** Draws detected MediaPipe pose skeletons aligned with the FIT_CENTER PreviewView image rect. */
 @Composable
 fun PoseSkeletonOverlay(
     poses: List<List<Landmark>>,
     extraRotationDegrees: Int,
+    frameWidth: Int = 480,
+    frameHeight: Int = 640,
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
+        val fittedRect = FrameMapping.fittedImageRect(
+            viewWidth = size.width,
+            viewHeight = size.height,
+            frameWidth = frameWidth,
+            frameHeight = frameHeight
+        )
         poses.forEachIndexed { poseIndex, landmarks ->
             val strokeWidth = if (poseIndex == 0) 8f else 4f
             val jointRadius = if (poseIndex == 0) 11f else 7f
 
             POSE_CONNECTIONS.forEach { (startIdx, endIdx) ->
                 if (startIdx < landmarks.size && endIdx < landmarks.size) {
-                    val start = unrotatePoint(landmarks[startIdx].x, landmarks[startIdx].y, extraRotationDegrees)
-                    val end = unrotatePoint(landmarks[endIdx].x, landmarks[endIdx].y, extraRotationDegrees)
+                    val start = FrameMapping.analysisToScreen(
+                        landmarks[startIdx].x,
+                        landmarks[startIdx].y,
+                        extraRotationDegrees,
+                        fittedRect
+                    )
+                    val end = FrameMapping.analysisToScreen(
+                        landmarks[endIdx].x,
+                        landmarks[endIdx].y,
+                        extraRotationDegrees,
+                        fittedRect
+                    )
                     drawLine(
                         color = Color.White.copy(alpha = if (poseIndex == 0) 0.9f else 0.6f),
-                        start = Offset(start.first * size.width, start.second * size.height),
-                        end = Offset(end.first * size.width, end.second * size.height),
+                        start = Offset(start.x, start.y),
+                        end = Offset(end.x, end.y),
                         strokeWidth = strokeWidth
                     )
                 }
             }
 
             landmarks.forEach { lm ->
-                val point = unrotatePoint(lm.x, lm.y, extraRotationDegrees)
+                val point = FrameMapping.analysisToScreen(
+                    lm.x,
+                    lm.y,
+                    extraRotationDegrees,
+                    fittedRect
+                )
                 drawCircle(
                     color = jointVisibilityColor(lm.visibility),
                     radius = jointRadius,
-                    center = Offset(point.first * size.width, point.second * size.height)
+                    center = Offset(point.x, point.y)
                 )
             }
         }
     }
 }
 
-/** Draws a read-only dashed bed ROI outline over the live camera preview. */
+/** Draws a read-only dashed bed ROI outline aligned with the FIT_CENTER PreviewView image rect. */
 @Composable
 fun BedRoiOverlay(
     bedRoi: BedRoi,
     extraRotationDegrees: Int,
+    frameWidth: Int = 480,
+    frameHeight: Int = 640,
     modifier: Modifier = Modifier,
     borderColor: Color = Mint
 ) {
-    val rect = remember(bedRoi, extraRotationDegrees) {
-        bedRoiToPreviewRect(bedRoi, extraRotationDegrees)
-    }
     Canvas(modifier = modifier) {
-        val leftPx = rect.left * size.width
-        val topPx = rect.top * size.height
-        val widthPx = (rect.right - rect.left) * size.width
-        val heightPx = (rect.bottom - rect.top) * size.height
+        val fittedRect = FrameMapping.fittedImageRect(
+            viewWidth = size.width,
+            viewHeight = size.height,
+            frameWidth = frameWidth,
+            frameHeight = frameHeight
+        )
+        val screenRect = FrameMapping.bedRoiToScreenRect(
+            bedRoi = bedRoi,
+            extraRotationDegrees = extraRotationDegrees,
+            fittedRect = fittedRect
+        )
 
         drawRect(
             color = borderColor.copy(alpha = 0.08f),
-            topLeft = Offset(leftPx, topPx),
-            size = Size(widthPx, heightPx)
+            topLeft = Offset(screenRect.left, screenRect.top),
+            size = Size(screenRect.width, screenRect.height)
         )
         drawRect(
             color = borderColor,
-            topLeft = Offset(leftPx, topPx),
-            size = Size(widthPx, heightPx),
+            topLeft = Offset(screenRect.left, screenRect.top),
+            size = Size(screenRect.width, screenRect.height),
             style = Stroke(
                 width = 4f,
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f)
@@ -231,43 +260,25 @@ private fun jointVisibilityColor(visibility: Float): Color = when {
     else -> CoralAlert
 }
 
-/** Inverse of CameraController's clockwise frame rotation: maps MediaPipe coords -> PreviewView coords. */
-fun unrotatePoint(x: Float, y: Float, extraRotationDegrees: Int): Pair<Float, Float> =
-    when (CameraConfigStore.normalizeRotationDegrees(extraRotationDegrees)) {
-        90 -> y to (1f - x)
-        180 -> (1f - x) to (1f - y)
-        270 -> (1f - y) to x
-        else -> x to y
-    }
-
-/** Forward clockwise rotation matching CameraController: maps PreviewView coords -> MediaPipe coords. */
-fun rotatePoint(x: Float, y: Float, extraRotationDegrees: Int): Pair<Float, Float> =
-    when (CameraConfigStore.normalizeRotationDegrees(extraRotationDegrees)) {
-        90 -> (1f - y) to x
-        180 -> (1f - x) to (1f - y)
-        270 -> y to (1f - x)
-        else -> x to y
-    }
-
 fun bedRoiToPreviewRect(bedRoi: BedRoi, extraRotationDegrees: Int): NormalizedRect {
-    val p1 = unrotatePoint(bedRoi.left, bedRoi.top, extraRotationDegrees)
-    val p2 = unrotatePoint(bedRoi.right, bedRoi.bottom, extraRotationDegrees)
+    val p1 = FrameMapping.unrotatePoint(bedRoi.left, bedRoi.top, extraRotationDegrees)
+    val p2 = FrameMapping.unrotatePoint(bedRoi.right, bedRoi.bottom, extraRotationDegrees)
     return NormalizedRect(
-        left = minOf(p1.first, p2.first).coerceIn(0f, 1f),
-        top = minOf(p1.second, p2.second).coerceIn(0f, 1f),
-        right = maxOf(p1.first, p2.first).coerceIn(0f, 1f),
-        bottom = maxOf(p1.second, p2.second).coerceIn(0f, 1f)
+        left = minOf(p1.x, p2.x).coerceIn(0f, 1f),
+        top = minOf(p1.y, p2.y).coerceIn(0f, 1f),
+        right = maxOf(p1.x, p2.x).coerceIn(0f, 1f),
+        bottom = maxOf(p1.y, p2.y).coerceIn(0f, 1f)
     )
 }
 
 fun previewRectToBedRoi(rect: NormalizedRect, extraRotationDegrees: Int): BedRoi {
-    val p1 = rotatePoint(rect.left, rect.top, extraRotationDegrees)
-    val p2 = rotatePoint(rect.right, rect.bottom, extraRotationDegrees)
+    val p1 = FrameMapping.rotatePoint(rect.left, rect.top, extraRotationDegrees)
+    val p2 = FrameMapping.rotatePoint(rect.right, rect.bottom, extraRotationDegrees)
     return BedRoi(
-        left = minOf(p1.first, p2.first).coerceIn(0f, 1f),
-        top = minOf(p1.second, p2.second).coerceIn(0f, 1f),
-        right = maxOf(p1.first, p2.first).coerceIn(0f, 1f),
-        bottom = maxOf(p1.second, p2.second).coerceIn(0f, 1f)
+        left = minOf(p1.x, p2.x).coerceIn(0f, 1f),
+        top = minOf(p1.y, p2.y).coerceIn(0f, 1f),
+        right = maxOf(p1.x, p2.x).coerceIn(0f, 1f),
+        bottom = maxOf(p1.y, p2.y).coerceIn(0f, 1f)
     )
 }
 
