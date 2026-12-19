@@ -59,12 +59,13 @@ class BedRoiDragTest {
         assertEquals(startBox.right, stationary.right, 1e-5f)
         assertEquals(startBox.bottom, stationary.bottom, 1e-5f)
 
-        // Drag the top-left corner past the bottom-right corner (900, 1000) -> corners cross & normalize!
-        val crossed = BedRoiDragMath.updateDrag(grab, 1020f, 1115f, fitted)
+        // Drag the top-left corner past the bottom-right corner (900, 1000) to (1100, 1200) -> corners cross & normalize!
+        // Note: offset is (-20, -15), so pointer (1120, 1215) places the dragged corner at (1100, 1200) = (1.0, 1.0).
+        val crossed = BedRoiDragMath.updateDrag(grab, 1120f, 1215f, fitted)
         assertEquals(0.80f, crossed.left, 1e-5f)
         assertEquals(0.80f, crossed.top, 1e-5f)
-        assertEquals(0.90f, crossed.right, 1e-5f)
-        assertEquals(0.90f, crossed.bottom, 1e-5f)
+        assertEquals(1.00f, crossed.right, 1e-5f)
+        assertEquals(1.00f, crossed.bottom, 1e-5f)
     }
 
     @Test

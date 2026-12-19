@@ -182,7 +182,6 @@ class TorsoOrientationTest {
     ): List<Landmark> {
         val spine = spineDir.normalized()!!
         val left0 = (baseLeftDir - spine * baseLeftDir.dot(spine)).normalized()!!
-        val normal0 = left0.cross(spine).normalized()!!
 
         // Rotate left0 around spine by +rollDeg using Rodrigues' rotation formula.
         val rad = Math.toRadians(rollDeg.toDouble())
