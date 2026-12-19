@@ -5,6 +5,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import karvat.app.BuildConfig
 import karvat.app.camera.CameraConfigStore
 import karvat.app.data.AppPreferencesStore
 import karvat.app.data.CareEventEntity
@@ -30,6 +31,7 @@ import karvat.app.pose.ModelSelector
 import karvat.app.pose.PostureModelChoice
 import karvat.app.pose.PostureModelLoader
 import karvat.app.pose.SelectedModel
+import karvat.app.ui.InputSourcePolicy
 import karvat.app.ui.formatClockTime
 import karvat.app.ui.suggestedNextPosture
 import karvat.core.Config
@@ -208,9 +210,10 @@ class MonitorViewModel(
         }
         viewModelScope.launch {
             preferencesStore.preferencesFlow.collect { prefs ->
+                val safeSourceMode = InputSourcePolicy.effectiveSourceMode(prefs.sourceMode, BuildConfig.DEBUG)
                 _plan.value = prefs.carePlan
                 _rotationOrder.value = prefs.rotationOrder
-                _sourceMode.value = prefs.sourceMode
+                _sourceMode.value = safeSourceMode
                 _voiceLanguage.value = prefs.voiceLanguage
                 _forceLrInDebug.value = prefs.forceLrInDebug
                 _preferGpu.value = prefs.preferGpu
@@ -240,7 +243,7 @@ class MonitorViewModel(
                 if (loadedPlan != null) {
                     syncSession(
                         newPlan = loadedPlan,
-                        newSourceMode = prefs.sourceMode,
+                        newSourceMode = safeSourceMode,
                         persistedOnDisk = prefs.persistedEngineState
                     )
                 } else {

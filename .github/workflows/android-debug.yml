@@ -24,10 +24,8 @@ jobs:
       - name: Set up Android SDK & accept licenses
         uses: android-actions/setup-android@v4
 
-      - name: Set up Gradle 9.6.0
+      - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: "9.6.0"
 
       - name: Ensure MediaPipe pose_landmarker_lite.task asset is present
         run: |
@@ -39,7 +37,9 @@ jobs:
           ls -lh app/src/main/assets/pose_landmarker_lite.task
 
       - name: Run unit tests and build universal debug APK
-        run: gradle :core:test :app:testDebugUnitTest :app:assembleDebug
+        run: |
+          chmod +x gradlew
+          ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
 
       - name: Verify merged manifest has no INTERNET permission
         run: |
@@ -63,3 +63,56 @@ jobs:
           name: karvat-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+  release-check:
+    name: release-check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK & accept licenses
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK cmdline-tools (latest)
+        run: sdkmanager "cmdline-tools;latest"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Ensure MediaPipe pose_landmarker_lite.task asset is present
+        run: |
+          if [ ! -f "app/src/main/assets/pose_landmarker_lite.task" ]; then
+            mkdir -p app/src/main/assets
+            curl -fSL -o app/src/main/assets/pose_landmarker_lite.task \
+              "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task"
+          fi
+          ls -lh app/src/main/assets/pose_landmarker_lite.task
+
+      - name: Run release gate check
+        env:
+          KARVAT_KEYSTORE_PATH: ${{ secrets.KARVAT_KEYSTORE_PATH }}
+          KARVAT_KEYSTORE_PASSWORD: ${{ secrets.KARVAT_KEYSTORE_PASSWORD }}
+          KARVAT_KEY_ALIAS: ${{ secrets.KARVAT_KEY_ALIAS }}
+          KARVAT_KEY_PASSWORD: ${{ secrets.KARVAT_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew scripts/release_check.sh
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          which apkanalyzer
+          set -o pipefail
+          bash scripts/release_check.sh | tee release-check-report.txt
+
+      - name: Upload release check report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-check-report
+          path: release-check-report.txt
+          if-no-files-found: warn

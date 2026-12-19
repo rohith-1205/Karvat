@@ -40,6 +40,7 @@ import karvat.app.ui.CarePlanScreen
 import karvat.app.ui.ConsentScreen
 import karvat.app.ui.DebugPoseRoute
 import karvat.app.ui.HistoryScreen
+import karvat.app.ui.InputSourcePolicy
 import karvat.app.ui.MonitorRoute
 import karvat.app.ui.SettingsScreen
 import karvat.app.ui.StatsScreen
@@ -196,12 +197,13 @@ private fun MainMonitorFlow(
         }
     }
 
+    val safeSourceMode = InputSourcePolicy.effectiveSourceMode(prefs.sourceMode, BuildConfig.DEBUG)
     // Keep CameraPostureSource attached across Monitor/Stats/Trials, but release for preview tools.
     val subScreenOwnsCamera = subScreen == AppSubScreen.CALIBRATE ||
         subScreen == AppSubScreen.POSE_DEBUG ||
         subScreen == AppSubScreen.DATASET
-    DisposableEffect(lifecycleOwner, prefs.sourceMode, subScreenOwnsCamera) {
-        if (prefs.sourceMode == InputSourceMode.CAMERA && !subScreenOwnsCamera) {
+    DisposableEffect(lifecycleOwner, safeSourceMode, subScreenOwnsCamera) {
+        if (safeSourceMode == InputSourceMode.CAMERA && !subScreenOwnsCamera) {
             monitorViewModel.attachCameraLifecycle(lifecycleOwner)
         } else {
             monitorViewModel.detachCameraLifecycle()
@@ -232,7 +234,7 @@ private fun MainMonitorFlow(
             onBack = { subScreen = AppSubScreen.NONE }
         )
         AppSubScreen.SETTINGS -> SettingsScreen(
-            sourceMode = prefs.sourceMode,
+            sourceMode = InputSourcePolicy.effectiveSourceMode(prefs.sourceMode, BuildConfig.DEBUG),
             plan = prefs.carePlan,
             voiceLanguage = prefs.voiceLanguage,
             voiceAvailability = voiceAvailability,
@@ -245,7 +247,8 @@ private fun MainMonitorFlow(
             gpuError = lastGpuError ?: gpuBlockedMessage,
             gpuBlocked = gpuBlockedMessage != null,
             onSelectSource = { mode ->
-                scope.launch { preferencesStore.setSourceMode(mode) }
+                val safeMode = InputSourcePolicy.effectiveSourceMode(mode, BuildConfig.DEBUG)
+                scope.launch { preferencesStore.setSourceMode(safeMode) }
             },
             onSelectVoiceLanguage = { language ->
                 scope.launch { preferencesStore.setVoiceLanguage(language) }

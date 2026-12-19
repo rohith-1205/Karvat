@@ -196,7 +196,8 @@ fun DatasetScreen(
                     placement = currentPlacement,
                     timestampMs = System.currentTimeMillis(),
                     frame = frame,
-                    evaluation = evaluation
+                    evaluation = evaluation,
+                    config = currentConfig
                 )
                 activeClipRows.add(row)
             }

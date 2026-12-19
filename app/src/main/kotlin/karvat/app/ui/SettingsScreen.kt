@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import karvat.app.BuildConfig
 import karvat.app.data.InputSourceMode
 import karvat.app.debug.DebugSettingsButton
 import karvat.app.debug.DebugTrialsButton
@@ -107,6 +108,8 @@ fun SettingsScreen(
                         color = Mint,
                         fontWeight = FontWeight.Bold
                     )
+                    val showFakeOption = InputSourcePolicy.showFakeInputOption(BuildConfig.DEBUG)
+                    val safeSourceMode = InputSourcePolicy.effectiveSourceMode(sourceMode, BuildConfig.DEBUG)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -117,12 +120,12 @@ fun SettingsScreen(
                                 .weight(1f)
                                 .height(52.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (sourceMode == InputSourceMode.CAMERA) {
+                                containerColor = if (safeSourceMode == InputSourceMode.CAMERA) {
                                     Mint
                                 } else {
                                     MaterialTheme.colorScheme.background
                                 },
-                                contentColor = if (sourceMode == InputSourceMode.CAMERA) {
+                                contentColor = if (safeSourceMode == InputSourceMode.CAMERA) {
                                     DarkInk
                                 } else {
                                     MaterialTheme.colorScheme.onSurface
@@ -131,21 +134,23 @@ fun SettingsScreen(
                         ) {
                             Text("Camera", fontWeight = FontWeight.Bold)
                         }
-                        Button(
-                            onClick = { onSelectSource(InputSourceMode.FAKE) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(52.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (sourceMode == InputSourceMode.FAKE) {
-                                    FakeBannerRed
-                                } else {
-                                    MaterialTheme.colorScheme.background
-                                },
-                                contentColor = MaterialTheme.colorScheme.onBackground
-                            )
-                        ) {
-                            Text("Fake (testing)", fontWeight = FontWeight.Bold)
+                        if (showFakeOption) {
+                            Button(
+                                onClick = { onSelectSource(InputSourceMode.FAKE) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (safeSourceMode == InputSourceMode.FAKE) {
+                                        FakeBannerRed
+                                    } else {
+                                        MaterialTheme.colorScheme.background
+                                    },
+                                    contentColor = MaterialTheme.colorScheme.onBackground
+                                )
+                            ) {
+                                Text("Fake input", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

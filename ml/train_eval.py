@@ -223,23 +223,59 @@ def evaluate_all(
     model_out: Path,
     parity_out: Path,
     synthetic: bool,
-    trained_side_sign: int,
+    trained_side_sign: int | None = None,
 ) -> None:
-    df = load_dataset(data_dir)
+    df = load_dataset(data_dir, legacy_side_sign=trained_side_sign)
     summary = build_summary(df)
     print_report(df, summary)
 
-    # Filter clean training rows vs aside rows for gate evaluation.
+    # Include OK + LOW_CONFIDENCE rows that have extracted features.
+    # Exclude ONLY NO_PERSON, LOW_VISIBILITY, TOO_SMALL (or rows missing features).
     has_features = ~df[FEATURE_COLS].isna().any(axis=1)
     is_main_label = df["label"].isin(RAW_TO_CANONICAL.keys())
-    df_train = df[is_main_label & (df["quality"] == "OK") & has_features].copy()
+    excluded_qualities = {"NO_PERSON", "LOW_VISIBILITY", "TOO_SMALL"}
+    kept_qualities = {"OK", "LOW_CONFIDENCE"}
+
+    df_main = df[is_main_label].copy()
+    keep_mask = is_main_label & df["quality"].isin(kept_qualities) & has_features
+    df_train = df[keep_mask].copy()
     df_train["canonical_label"] = df_train["label"].map(RAW_TO_CANONICAL)
+
+    # Account for every row so model.md reports transparent inclusion/exclusion counts.
+    n_kept_ok = int((df_train["quality"] == "OK").sum())
+    n_kept_low_conf = int((df_train["quality"] == "LOW_CONFIDENCE").sum())
+    n_excl_no_person = int((df_main["quality"] == "NO_PERSON").sum())
+    n_excl_low_vis = int((df_main["quality"] == "LOW_VISIBILITY").sum())
+    n_excl_too_small = int((df_main["quality"] == "TOO_SMALL").sum())
+    n_excl_missing_feat = int((df_main["quality"].isin(kept_qualities) & ~has_features[is_main_label]).sum())
+    aside_counts = df[~is_main_label]["label"].value_counts().to_dict()
+
+    # Validate side_sign consistency across all training rows.
+    unique_signs = sorted(int(v) for v in df_train["side_sign"].dropna().unique())
+    if not unique_signs:
+        raise SystemExit("ERROR: No side_sign values found in training rows.")
+    if len(unique_signs) > 1:
+        session_breakdown = (
+            df_train.groupby(["session_id", "source_file", "side_sign"], dropna=False)
+            .size()
+            .reset_index(name="rows")
+            .to_string(index=False)
+        )
+        raise SystemExit(
+            f"ERROR: Training rows mix different side_sign values ({unique_signs}). "
+            f"Cannot train one consistent model on mixed camera mounting sides:\n{session_breakdown}"
+        )
+    resolved_side_sign = unique_signs[0]
+    if trained_side_sign is not None and not df_train["camera_setup_legacy"].any() and trained_side_sign != resolved_side_sign:
+        raise SystemExit(
+            f"ERROR: --trained-side-sign={trained_side_sign} conflicts with recorded CSV side_sign={resolved_side_sign}."
+        )
 
     n_subjects = df_train["subject_id"].nunique()
     if n_subjects < 2:
         raise SystemExit(f"Need at least 2 subjects for LOSO CV; found {n_subjects}.")
 
-    # Step (c): choose C from {0.1, 1.0, 10.0} by mean LOSO macro-F1.
+    # Step (c): choose C from {0.1, 1.0, 10.0} by mean LOSO macro-F1 on the same folds.
     c_results = []
     best_c = C_GRID[0]
     best_macro_f1 = -1.0
@@ -261,32 +297,25 @@ def evaluate_all(
     assert best_oof_probs is not None and best_oof_pred is not None
     df_train["lr_pred"] = [CLASSES[i] for i in best_oof_pred]
     df_train["lr_conf"] = best_oof_probs.max(axis=1)
+    p_left = best_oof_probs[:, CLASSES.index("LEFT_SIDE")]
+    p_right = best_oof_probs[:, CLASSES.index("RIGHT_SIDE")]
+    df_train["lr_side_guess"] = np.where(p_left >= p_right, "LEFT_SIDE", "RIGHT_SIDE")
 
-    # RuleClassifier v0 predictions on the same training rows.
-    rule_preds = df_train["rule_posture"].tolist()
+    # For rules baseline, LOW_CONFIDENCE rows count as UNCLEAR (wrong).
+    df_train["rule_eval_posture"] = np.where(
+        df_train["quality"] == "LOW_CONFIDENCE",
+        "UNCLEAR",
+        df_train["rule_posture"],
+    )
+    rule_preds = df_train["rule_eval_posture"].tolist()
     lr_preds = df_train["lr_pred"].tolist()
 
-    lr_macro_f1, lr_per_class = macro_f1_and_per_class(y_true, lr_preds, CLASSES)
-    rule_macro_f1, rule_per_class = macro_f1_and_per_class(y_true, rule_preds, CLASSES)
-    lr_acc = float(np.mean([t == p for t, p in zip(y_true, lr_preds)]))
-    rule_acc = float(np.mean([t == p for t, p in zip(y_true, rule_preds)]))
+    lr_3_f1, lr_per_class = macro_f1_and_per_class(y_true, lr_preds, CLASSES)
+    rule_3_f1, _ = macro_f1_and_per_class(y_true, rule_preds, CLASSES)
+    lr_3_acc = float(np.mean([t == p for t, p in zip(y_true, lr_preds)]))
+    rule_3_acc = float(np.mean([t == p for t, p in zip(y_true, rule_preds)]))
 
-    # Clip-level majority vote per clip_id.
-    clip_rows = []
-    for clip_id, clip_df in df_train.groupby("clip_id"):
-        true_lbl = clip_df["canonical_label"].mode().iloc[0]
-        lr_vote = clip_df["lr_pred"].mode().iloc[0]
-        rule_vote = clip_df["rule_posture"].mode().iloc[0]
-        clip_rows.append((true_lbl, lr_vote, rule_vote))
-    clip_true = [r[0] for r in clip_rows]
-    clip_lr = [r[1] for r in clip_rows]
-    clip_rule = [r[2] for r in clip_rows]
-    clip_lr_f1, _ = macro_f1_and_per_class(clip_true, clip_lr, CLASSES)
-    clip_rule_f1, _ = macro_f1_and_per_class(clip_true, clip_rule, CLASSES)
-    clip_lr_acc = float(np.mean([t == p for t, p in zip(clip_true, clip_lr)]))
-    clip_rule_acc = float(np.mean([t == p for t, p in zip(clip_true, clip_rule)]))
-
-    # 2-class SUPINE vs SIDE view.
+    # 2-class SUPINE vs SIDE view (UNCLEAR stays UNCLEAR so LOW_CONFIDENCE counts wrong).
     def to_two_class(lbl: str) -> str:
         if lbl == "SUPINE":
             return "SUPINE"
@@ -299,25 +328,73 @@ def evaluate_all(
     rule_2 = [to_two_class(p) for p in rule_preds]
     lr_2_f1, _ = macro_f1_and_per_class(y_true_2, lr_2, ["SUPINE", "SIDE"])
     rule_2_f1, _ = macro_f1_and_per_class(y_true_2, rule_2, ["SUPINE", "SIDE"])
+    lr_2_acc = float(np.mean([t == p for t, p in zip(y_true_2, lr_2)]))
+    rule_2_acc = float(np.mean([t == p for t, p in zip(y_true_2, rule_2)]))
 
-    # LEFT vs RIGHT balanced accuracy -> reportLeftRight decision.
+    # Clip-level majority vote per clip_id (both 3-class and 2-class).
+    clip_rows = []
+    for _, clip_df in df_train.groupby("clip_id"):
+        true_lbl = clip_df["canonical_label"].mode().iloc[0]
+        lr_vote = clip_df["lr_pred"].mode().iloc[0]
+        rule_vote = clip_df["rule_eval_posture"].mode().iloc[0]
+        clip_rows.append((true_lbl, lr_vote, rule_vote))
+    clip_true = [r[0] for r in clip_rows]
+    clip_lr = [r[1] for r in clip_rows]
+    clip_rule = [r[2] for r in clip_rows]
+    clip_lr_3_f1, _ = macro_f1_and_per_class(clip_true, clip_lr, CLASSES)
+    clip_rule_3_f1, _ = macro_f1_and_per_class(clip_true, clip_rule, CLASSES)
+    clip_lr_3_acc = float(np.mean([t == p for t, p in zip(clip_true, clip_lr)]))
+    clip_rule_3_acc = float(np.mean([t == p for t, p in zip(clip_true, clip_rule)]))
+
+    clip_true_2 = [to_two_class(t) for t in clip_true]
+    clip_lr_2 = [to_two_class(p) for p in clip_lr]
+    clip_rule_2 = [to_two_class(p) for p in clip_rule]
+    clip_lr_2_f1, _ = macro_f1_and_per_class(clip_true_2, clip_lr_2, ["SUPINE", "SIDE"])
+    clip_rule_2_f1, _ = macro_f1_and_per_class(clip_true_2, clip_rule_2, ["SUPINE", "SIDE"])
+    clip_lr_2_acc = float(np.mean([t == p for t, p in zip(clip_true_2, clip_lr_2)]))
+    clip_rule_2_acc = float(np.mean([t == p for t, p in zip(clip_true_2, clip_rule_2)]))
+
+    # LEFT vs RIGHT balanced accuracy of the LR side guess (always reported for caregiver suggestion).
     lr_side_mask = df_train["canonical_label"].isin(["LEFT_SIDE", "RIGHT_SIDE"])
     side_true = df_train.loc[lr_side_mask, "canonical_label"].tolist()
-    side_lr_pred = df_train.loc[lr_side_mask, "lr_pred"].tolist()
-    side_rule_pred = df_train.loc[lr_side_mask, "rule_posture"].tolist()
-    lr_bal_acc = balanced_accuracy_binary(side_true, side_lr_pred, "LEFT_SIDE", "RIGHT_SIDE")
-    rule_bal_acc = balanced_accuracy_binary(side_true, side_rule_pred, "LEFT_SIDE", "RIGHT_SIDE")
+    side_lr_guess = df_train.loc[lr_side_mask, "lr_side_guess"].tolist()
+    lr_bal_acc = balanced_accuracy_binary(side_true, side_lr_guess, "LEFT_SIDE", "RIGHT_SIDE")
     report_left_right = bool(lr_bal_acc >= 0.85)
 
-    # Light & cover breakdown.
+    # Rules report left/right only if recorded with left/right enabled (no SIDE outputs).
+    rules_reported_lr = (
+        "SIDE" not in set(df_train["rule_posture"])
+        and bool(df_train["rule_posture"].isin(["LEFT_SIDE", "RIGHT_SIDE"]).any())
+    )
+    rule_bal_acc = (
+        balanced_accuracy_binary(
+            side_true,
+            df_train.loc[lr_side_mask, "rule_eval_posture"].tolist(),
+            "LEFT_SIDE",
+            "RIGHT_SIDE",
+        )
+        if rules_reported_lr
+        else None
+    )
+
+    # Fair like-for-like comparison written to ModelPolicy evaluation block.
+    use_three_class = bool(rules_reported_lr and report_left_right)
+    comparison = "3class" if use_three_class else "2class"
+    fair_lr_macro_f1 = lr_3_f1 if use_three_class else lr_2_f1
+    fair_rule_macro_f1 = rule_3_f1 if use_three_class else rule_2_f1
+
+    # Light & cover breakdown evaluated on the fair comparison target.
+    df_train["eval_true"] = df_train["canonical_label"] if use_three_class else df_train["canonical_label"].map(to_two_class)
+    df_train["eval_lr"] = df_train["lr_pred"] if use_three_class else df_train["lr_pred"].map(to_two_class)
+    df_train["eval_rule"] = df_train["rule_eval_posture"] if use_three_class else df_train["rule_eval_posture"].map(to_two_class)
     condition_rows = []
     for col, values in [("light", ["NORMAL", "DIM"]), ("cover", ["NONE", "SHEET"])]:
         for val in values:
             sub = df_train[df_train[col] == val]
             if len(sub) == 0:
                 continue
-            lr_sub_acc = float(np.mean(sub["canonical_label"] == sub["lr_pred"]))
-            rule_sub_acc = float(np.mean(sub["canonical_label"] == sub["rule_posture"]))
+            lr_sub_acc = float(np.mean(sub["eval_true"] == sub["eval_lr"]))
+            rule_sub_acc = float(np.mean(sub["eval_true"] == sub["eval_rule"]))
             condition_rows.append((f"{col}={val}", len(sub), lr_sub_acc, rule_sub_acc))
 
     # Step (e): Gate evaluation on aside rows.
@@ -382,7 +459,7 @@ def evaluate_all(
     y_all = np.array([CLASSES.index(lbl) for lbl in df_train["canonical_label"]], dtype=int)
     final_params = fit_multinomial_lr(X_all, y_all, best_c)
 
-    preferred_model = "lr_v1" if lr_macro_f1 >= rule_macro_f1 else "rules_v0"
+    preferred_model = "lr_v1" if fair_lr_macro_f1 >= fair_rule_macro_f1 else "rules_v0"
     model_payload = {
         "version": "lr_v1",
         "synthetic": bool(synthetic),
@@ -392,7 +469,7 @@ def evaluate_all(
         "scale": [round(float(v), 8) for v in final_params.scale],
         "weights": [[round(float(w), 8) for w in row] for row in final_params.weights],
         "bias": [round(float(b), 8) for b in final_params.bias],
-        "trained_side_sign": int(trained_side_sign),
+        "trained_side_sign": int(resolved_side_sign),
         "report_left_right": report_left_right,
         "min_confidence": recommended_min_conf,
         "preferred_model": preferred_model,
@@ -403,10 +480,11 @@ def evaluate_all(
         },
         "evaluation": {
             "method": "LOSO",
+            "comparison": comparison,
             "n_subjects": int(n_subjects),
             "n_rows": int(len(df_train)),
-            "lr_macro_f1": round(float(lr_macro_f1), 6),
-            "rules_macro_f1": round(float(rule_macro_f1), 6),
+            "lr_macro_f1": round(float(fair_lr_macro_f1), 6),
+            "rules_macro_f1": round(float(fair_rule_macro_f1), 6),
             "lr_balanced_acc_lr": round(float(lr_bal_acc), 6),
             "report_left_right": bool(report_left_right),
             "synthetic": bool(synthetic),
@@ -430,35 +508,69 @@ def evaluate_all(
     # Step (i): Write report Markdown.
     rel_cm = _rel_link(report_md.parent, cm_path)
     rel_conf = _rel_link(report_md.parent, conf_path)
+    rule_bal_str = f"{rule_bal_acc:.3f}" if rule_bal_acc is not None else "n/a (rules output SIDE)"
+    comparison_desc = (
+        "3-class (`SUPINE` vs `LEFT_SIDE` vs `RIGHT_SIDE`)"
+        if comparison == "3class"
+        else "2-class (`SUPINE` vs `SIDE`)"
+    )
+    comparison_why = (
+        "Both RuleClassifier v0 and LR v1 reported left/right reliably (`report_left_right = true`)."
+        if comparison == "3class"
+        else (
+            "RuleClassifier v0 output `SIDE` (left/right off) in recorded CSVs."
+            if not rules_reported_lr
+            else "LR left/right balanced accuracy was below 0.85 (`report_left_right = false`)."
+        )
+    )
+    aside_summary = ", ".join(f"`{k}`: {v}" for k, v in sorted(aside_counts.items())) or "none"
     lines = [
         f"# {'SYNTHETIC TEST REPORT (NOT REAL DATA) — ' if synthetic else ''}Posture Model Evaluation",
         "",
-        "> **Evaluation method:** Subject-held-out Leave-One-Subject-Out (LOSO) cross-validation across "
-        f"{n_subjects} subjects ({len(df_train)} clean `SUPINE`/`LEFT`/`RIGHT` frames).",
-        "> **Hyperparameter note:** Regularization `C` was selected from `{0.1, 1.0, 10.0}` using mean LOSO macro-F1 on the same folds (slightly optimistic).",
+        f"> **Evaluation method:** Subject-held-out Leave-One-Subject-Out (LOSO) cross-validation across {n_subjects} subjects ({len(df_train)} `SUPINE`/`LEFT`/`RIGHT` frames, `trained_side_sign = {resolved_side_sign}`).",
+        f"> **Fair comparison used (`ModelPolicy`):** {comparison_desc} — {comparison_why} `lr_macro_f1 = {fair_lr_macro_f1:.3f}` vs `rules_macro_f1 = {fair_rule_macro_f1:.3f}`.",
+        "> **Hyperparameter note:** Regularization `C` was selected from `{0.1, 1.0, 10.0}` using mean LOSO macro-F1 **on the same folds** (metrics may be slightly optimistic).",
+        "",
+        "## Dataset Accounting (Kept vs Excluded Rows)",
+        "",
+        "| Category | Rows | Notes |",
+        "| --- | --- | --- |",
+        f"| Total CSV rows loaded | {len(df)} | All subjects & conditions |",
+        f"| Kept for training/eval: `quality=OK` | {n_kept_ok} | Features present |",
+        f"| Kept for training/eval: `quality=LOW_CONFIDENCE` | {n_kept_low_conf} | Kept with features; Rules v0 baseline counts these as `UNCLEAR` (wrong) |",
+        f"| **Total kept for LOSO training/eval** | **{len(df_train)}** | `OK` + `LOW_CONFIDENCE` |",
+        f"| Excluded main-label (`NO_PERSON`) | {n_excl_no_person} | No person picked in bed ROI |",
+        f"| Excluded main-label (`LOW_VISIBILITY`) | {n_excl_low_vis} | Core visibility below threshold |",
+        f"| Excluded main-label (`TOO_SMALL`) | {n_excl_too_small} | Torso too small |",
+        f"| Excluded main-label (missing features) | {n_excl_missing_feat} | Incomplete feature vector |",
+        f"| Excluded aside labels (for gate checks only) | {sum(aside_counts.values())} | {aside_summary} |",
         "",
         "## Hyperparameter Selection (`C`)",
         "",
-        "| C | LOSO Macro-F1 |",
+        "| C | LOSO 3-Class Macro-F1 |",
         "| --- | --- |",
         *[f"| {c_val} | {f1:.3f} |" for c_val, f1 in c_results],
         "",
-        f"Chosen `C = {best_c}`.",
+        f"Chosen `C = {best_c}` (selected on the same LOSO folds).",
         "",
         "## Subject-Held-Out Comparison: LR v1 vs RuleClassifier v0",
         "",
+        f"Fair comparison exported to `ModelPolicy`: **{comparison_desc}** (`{comparison}`).",
+        "",
         "| Metric | LR v1 (LOSO) | RuleClassifier v0 |",
         "| --- | --- | --- |",
-        f"| Frame-level Accuracy | {lr_acc:.3f} | {rule_acc:.3f} |",
-        f"| Frame-level Macro-F1 | {lr_macro_f1:.3f} | {rule_macro_f1:.3f} |",
-        f"| Clip-level Majority-Vote Accuracy | {clip_lr_acc:.3f} | {clip_rule_acc:.3f} |",
-        f"| Clip-level Majority-Vote Macro-F1 | {clip_lr_f1:.3f} | {clip_rule_f1:.3f} |",
-        f"| 2-Class (`SUPINE` vs `SIDE`) Macro-F1 | {lr_2_f1:.3f} | {rule_2_f1:.3f} |",
-        f"| `LEFT_SIDE` vs `RIGHT_SIDE` Balanced Acc | {lr_bal_acc:.3f} | {rule_bal_acc:.3f} |",
+        f"| Frame-level 2-Class (`SUPINE` vs `SIDE`) Accuracy | {lr_2_acc:.3f} | {rule_2_acc:.3f} |",
+        f"| Frame-level 2-Class (`SUPINE` vs `SIDE`) Macro-F1 | {lr_2_f1:.3f} | {rule_2_f1:.3f} |",
+        f"| Frame-level 3-Class Accuracy | {lr_3_acc:.3f} | {rule_3_acc:.3f} |",
+        f"| Frame-level 3-Class Macro-F1 | {lr_3_f1:.3f} | {rule_3_f1:.3f} |",
+        f"| Clip-level Majority-Vote 2-Class Accuracy | {clip_lr_2_acc:.3f} | {clip_rule_2_acc:.3f} |",
+        f"| Clip-level Majority-Vote 2-Class Macro-F1 | {clip_lr_2_f1:.3f} | {clip_rule_2_f1:.3f} |",
+        f"| Clip-level Majority-Vote 3-Class Accuracy | {clip_lr_3_acc:.3f} | {clip_rule_3_acc:.3f} |",
+        f"| Clip-level Majority-Vote 3-Class Macro-F1 | {clip_lr_3_f1:.3f} | {clip_rule_3_f1:.3f} |",
+        f"| `LEFT_SIDE` vs `RIGHT_SIDE` Balanced Acc (LR side guess) | {lr_bal_acc:.3f} | {rule_bal_str} |",
         "",
-        f"**Left/Right reliability decision:** `reportLeftRight = {str(report_left_right).lower()}` "
-        f"(LR balanced accuracy `{lr_bal_acc:.3f}`, threshold `0.85`).",
-        f"**Preferred model:** `{preferred_model}`.",
+        f"**LR side-guess quality (caregiver suggestion, always reported):** balanced accuracy `{lr_bal_acc:.3f}` (`report_left_right = {str(report_left_right).lower()}`, gate threshold `0.85`).",
+        f"**Preferred model (`{comparison}` fair macro-F1):** `{preferred_model}`.",
         "",
         "### Per-Class Precision & Recall (LR v1, LOSO)",
         "",
@@ -471,9 +583,9 @@ def evaluate_all(
         "",
         f"![LOSO Confusion Matrix]({rel_cm})",
         "",
-        "### Accuracy by Lighting and Cover",
+        f"### Accuracy by Lighting and Cover ({comparison})",
         "",
-        "| Condition | Rows | LR v1 Acc | RuleClassifier v0 Acc |",
+        f"| Condition | Rows | LR v1 Acc ({comparison}) | RuleClassifier v0 Acc ({comparison}) |",
         "| --- | --- | --- | --- |",
         *[f"| {cond} | {cnt} | {la:.3f} | {ra:.3f} |" for cond, cnt, la, ra in condition_rows],
         "",
@@ -546,7 +658,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model-out", type=Path, default=Path("app/src/main/assets/posture_lr.json"))
     parser.add_argument("--parity-out", type=Path, default=Path("core/src/test/resources/parity_cases.csv"))
     parser.add_argument("--synthetic", action="store_true")
-    parser.add_argument("--trained-side-sign", type=int, default=1)
+    parser.add_argument(
+        "--trained-side-sign",
+        type=int,
+        default=None,
+        choices=[1, -1],
+        help="Optional explicit camera side_sign (+1 or -1), required only when loading legacy CSVs without camera setup columns.",
+    )
     return parser.parse_args()
 
 
