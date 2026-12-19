@@ -143,6 +143,8 @@ fun CalibrateScreen(
 
     val latestFrameState by rememberUpdatedState(latestFrame)
     val draftConfigState by rememberUpdatedState(draftConfig)
+    val posturePipeline = remember { PosturePipeline() }
+    val leftSideCheck = remember { LeftSideCalibrationCheck() }
 
     if (runningClockDueAtMs != null) {
         LaunchedEffect(runningClockDueAtMs) {
@@ -195,8 +197,6 @@ fun CalibrateScreen(
     }
     val cameraController = remember(poseEngine) { CameraController(context, poseEngine) }
     val previewFrameSize by cameraController.previewFrameSize.collectAsState()
-    val posturePipeline = remember { PosturePipeline() }
-    val leftSideCheck = remember { LeftSideCalibrationCheck() }
     val previewView = remember {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FIT_CENTER
