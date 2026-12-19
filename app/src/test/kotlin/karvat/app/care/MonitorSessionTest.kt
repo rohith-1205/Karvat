@@ -188,8 +188,9 @@ class MonitorSessionTest {
         session.resumeSourceFromBackground()
         assertEquals(startsBefore + 1, source.startCount)
 
-        // Feeding stable SUPINE frames brings VIEW_LOST back to MONITORING via VIEW_RESTORED.
-        repeat(12) {
+        // Feeding stable SUPINE frames brings VIEW_LOST back to MONITORING via VIEW_RESTORED
+        // (quorum at 4s + demo hold 10s = restored by 14s).
+        repeat(15) {
             clock.advance(1_000L)
             source.emit(obs(Posture.SUPINE, clock.now()))
         }
