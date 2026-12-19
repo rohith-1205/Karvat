@@ -53,10 +53,12 @@ while IFS= read -r perm; do
   [[ -z "$perm" ]] && continue
   case "$perm" in
     android.permission.CAMERA|android.permission.VIBRATE) ;;
+    # Merged automatically by androidx.core (signature-level internal permission, not network/dangerous).
+    karvat.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION) ;;
     *) fail "Permissions" "Unexpected permission: $perm" ;;
   esac
 done <<< "$PERMS"
-pass "Permissions" "Only CAMERA and VIBRATE; no INTERNET"
+pass "Permissions" "Only CAMERA, VIBRATE, and AndroidX signature permission; no INTERNET"
 
 # 2. Model checks (metadata-based)
 echo "==> Checking model assets & ModelPolicy..."
@@ -66,7 +68,7 @@ if [[ -f "$MODEL_ASSET" ]]; then
   ./gradlew :core:test --tests "*ModelPolicy*" --tests "*ParityTest*" || fail "Model" "ModelPolicy or ParityTest failed"
   pass "Model" "posture_lr.json passed ModelPolicy and ParityTest"
 else
-  grep -qx "Model: Rules v0" README.md || fail "Model" "No posture_lr.json; README.md must contain 'Model: Rules v0'"
+  tr -d '\r' < README.md | grep -qx "Model: Rules v0" || fail "Model" "No posture_lr.json; README.md must contain 'Model: Rules v0'"
   pass "Model" "Shipping Rules v0 only"
 fi
 
