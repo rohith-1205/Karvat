@@ -27,6 +27,20 @@ class KarvatRepository(private val db: KarvatDb) {
     fun observeObservationMinutesForRange(startMs: Long, endMs: Long): Flow<List<ObservationMinuteEntity>> =
         db.observationMinuteDao().observeInRange(startMs, endMs).flowOn(Dispatchers.IO)
 
+    fun observePerfForSession(sessionId: String): Flow<List<PerfSampleEntity>> =
+        db.perfSampleDao().observeForSession(sessionId).flowOn(Dispatchers.IO)
+
+    fun observeRecentPerf(limit: Int = 200): Flow<List<PerfSampleEntity>> =
+        db.perfSampleDao().observeRecent(limit).flowOn(Dispatchers.IO)
+
+    suspend fun insertPerfSample(sample: PerfSampleEntity): Long = withContext(Dispatchers.IO) {
+        db.perfSampleDao().insert(sample)
+    }
+
+    suspend fun getAllPerfSamples(): List<PerfSampleEntity> = withContext(Dispatchers.IO) {
+        db.perfSampleDao().getAll()
+    }
+
     suspend fun startSession(
         sessionId: String,
         startedAt: Long,
@@ -136,7 +150,7 @@ class KarvatRepository(private val db: KarvatDb) {
                     CareEventEntity(
                         sessionId = sessionId,
                         type = "VIEW_LOST",
-                        evidence = null,
+                        evidence = event.reason,
                         fromPosture = null,
                         toPosture = null,
                         detectedAt = event.at,
@@ -168,7 +182,7 @@ class KarvatRepository(private val db: KarvatDb) {
                     CareEventEntity(
                         sessionId = sessionId,
                         type = "PAUSED",
-                        evidence = null,
+                        evidence = event.reason,
                         fromPosture = null,
                         toPosture = null,
                         detectedAt = event.at,

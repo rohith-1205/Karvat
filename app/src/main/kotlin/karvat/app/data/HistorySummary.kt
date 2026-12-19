@@ -31,6 +31,12 @@ sealed class HistoryTimelineItem {
         val acknowledgedAt: Long?,
         val snoozedUntil: Long?
     ) : HistoryTimelineItem()
+
+    data class StatusRow(
+        val id: Long,
+        override val timestampMs: Long,
+        val label: String
+    ) : HistoryTimelineItem()
 }
 
 /** Computes turns due, turns on time, adherence %, longest position duration, and unclear count. */
@@ -118,9 +124,19 @@ fun buildHistoryTimeline(
         )
     }
 
-    return (turnItems + alertItems).sortedByDescending { it.timestampMs }
+    val statusItems = events.mapNotNull { entity ->
+        if (entity.type != TYPE_PAUSED || entity.evidence.isNullOrBlank()) return@mapNotNull null
+        HistoryTimelineItem.StatusRow(
+            id = entity.id,
+            timestampMs = entity.detectedAt,
+            label = entity.evidence
+        )
+    }
+
+    return (turnItems + alertItems + statusItems).sortedByDescending { it.timestampMs }
 }
 
 private const val TYPE_TURN_RECORDED = "TURN_RECORDED"
 private const val TYPE_VIEW_LOST = "VIEW_LOST"
+private const val TYPE_PAUSED = "PAUSED"
 private const val MAX_ACTIVE_DAY_SPAN_MS = 24 * 60 * 60 * 1000L

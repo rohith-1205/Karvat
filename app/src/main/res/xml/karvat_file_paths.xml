@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-files-path
+        name="perf_external"
+        path="perf/" />
+    <files-path
+        name="perf_internal"
+        path="perf/" />
+    <external-files-path
+        name="trials_external"
+        path="trials/" />
+    <files-path
+        name="trials_internal"
+        path="trials/" />
+</paths>

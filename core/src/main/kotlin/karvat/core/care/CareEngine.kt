@@ -143,7 +143,8 @@ class CareEngine(
                     preViewLostStateType = current.type
                     _state.value = current.copy(
                         type = CareStateType.VIEW_LOST,
-                        timeInPositionMs = segmentTracker.timeInPosition(o.timeMs)
+                        timeInPositionMs = segmentTracker.timeInPosition(o.timeMs),
+                        viewLostReason = null
                     )
                     emitEvent(CareEvent.ViewLost(o.timeMs))
                     return
@@ -166,7 +167,8 @@ class CareEngine(
                         val restoredType = if (isDue(o.timeMs)) CareStateType.DUE else preViewLostStateType
                         _state.value = current.copy(
                             type = restoredType,
-                            timeInPositionMs = segmentTracker.timeInPosition(o.timeMs)
+                            timeInPositionMs = segmentTracker.timeInPosition(o.timeMs),
+                            viewLostReason = null
                         )
                     } else {
                         val baseline = if (isDue(o.timeMs)) CareStateType.DUE else preViewLostStateType
@@ -351,8 +353,47 @@ class CareEngine(
         }
     }
 
+    /**
+     * Marks the view lost due to an external hardware/thermal failure (e.g. "Camera busy",
+     * "Camera unavailable", or "Paused: phone hot") without ever resetting the turning clock.
+     */
+    fun onSourceFailure(reason: String) {
+        val current = _state.value
+        when (current.type) {
+            CareStateType.CALIBRATING,
+            CareStateType.MONITORING,
+            CareStateType.DUE -> {
+                val now = clock.now()
+                preViewLostStateType = if (current.type == CareStateType.CALIBRATING) {
+                    CareStateType.MONITORING
+                } else {
+                    current.type
+                }
+                _state.value = current.copy(
+                    type = CareStateType.VIEW_LOST,
+                    timeInPositionMs = segmentTracker.timeInPosition(now),
+                    viewLostReason = reason
+                )
+                emitEvent(CareEvent.ViewLost(at = now, reason = reason))
+            }
+
+            CareStateType.VIEW_LOST -> {
+                if (current.viewLostReason != reason) {
+                    val now = clock.now()
+                    _state.value = current.copy(viewLostReason = reason)
+                    emitEvent(CareEvent.ViewLost(at = now, reason = reason))
+                }
+            }
+
+            CareStateType.SETUP,
+            CareStateType.CHANGE_DETECTED,
+            CareStateType.PAUSED -> Unit
+        }
+    }
+
     /** Pauses bedside monitoring while preserving the turning schedule. */
-    fun pause() {
+    @JvmOverloads
+    fun pause(reason: String? = null) {
         val current = _state.value
         when (current.type) {
             CareStateType.CALIBRATING,
@@ -365,9 +406,10 @@ class CareEngine(
                 _state.value = current.copy(
                     type = CareStateType.PAUSED,
                     detectedPosture = null,
-                    timeInPositionMs = segmentTracker.timeInPosition(now)
+                    timeInPositionMs = segmentTracker.timeInPosition(now),
+                    viewLostReason = null
                 )
-                emitEvent(CareEvent.Paused(now))
+                emitEvent(CareEvent.Paused(now, reason))
             }
 
             CareStateType.SETUP,
@@ -405,7 +447,8 @@ class CareEngine(
         _state.value = _state.value.copy(
             type = CareStateType.CHANGE_DETECTED,
             detectedPosture = detected,
-            timeInPositionMs = segmentTracker.timeInPosition(atMs)
+            timeInPositionMs = segmentTracker.timeInPosition(atMs),
+            viewLostReason = null
         )
         emitEvent(CareEvent.ChangeDetected(to = detected, at = atMs))
     }

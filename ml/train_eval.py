@@ -401,6 +401,17 @@ def evaluate_all(
             "n_rows": int(len(df_train)),
             "date": date.today().isoformat(),
         },
+        "evaluation": {
+            "method": "LOSO",
+            "n_subjects": int(n_subjects),
+            "n_rows": int(len(df_train)),
+            "lr_macro_f1": round(float(lr_macro_f1), 6),
+            "rules_macro_f1": round(float(rule_macro_f1), 6),
+            "lr_balanced_acc_lr": round(float(lr_bal_acc), 6),
+            "report_left_right": bool(report_left_right),
+            "synthetic": bool(synthetic),
+            "model_version": "lr_v1",
+        },
     }
     model_out.parent.mkdir(parents=True, exist_ok=True)
     model_out.write_text(json.dumps(model_payload, indent=2) + "\n", encoding="utf-8")

@@ -14,37 +14,67 @@ import karvat.app.data.ObservationAggregator
 import karvat.app.data.PersistedEngineState
 import karvat.app.data.toPersistedState
 import karvat.app.data.toRestoredCareState
+import karvat.app.debug.IS_DEBUG_BUILD
 import karvat.app.platform.Haptics
+import karvat.app.platform.PerfAnalytics
+import karvat.app.platform.PerfCsvStore
+import karvat.app.platform.PerfMonitor
+import karvat.app.platform.PerfSnapshot
 import karvat.app.platform.Speaker
 import karvat.app.platform.VoiceAvailability
 import karvat.app.platform.VoiceLanguage
 import karvat.app.pose.CameraPostureSource
 import karvat.app.pose.FakePostureSource
 import karvat.app.pose.LoadedLrModelState
+import karvat.app.pose.ModelSelector
 import karvat.app.pose.PostureModelChoice
 import karvat.app.pose.PostureModelLoader
+import karvat.app.pose.SelectedModel
 import karvat.app.ui.formatClockTime
 import karvat.app.ui.suggestedNextPosture
 import karvat.core.Config
 import karvat.core.care.CareEvent
 import karvat.core.care.CareState
 import karvat.core.care.CareStateType
+import karvat.core.care.FailureKind
+import karvat.core.care.ThermalActionKind
+import karvat.core.care.ThermalGovernor
+import karvat.core.care.ThermalLevel
 import karvat.core.model.CarePlan
 import karvat.core.model.Posture
 import karvat.core.model.PostureObservation
 import karvat.core.posture.CameraConfig
+import karvat.core.posture.RuleClassifier
 import karvat.core.time.SystemTimeClock
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+/** One completed backend phase in the live camera CPU vs GPU benchmark. */
+data class BenchmarkRow(
+    val backend: String,
+    val p50Ms: Int,
+    val p95Ms: Int,
+    val samples: Int
+)
+
+/** State of the 60 s CPU -> 60 s GPU benchmark triggered from StatsScreen. */
+data class BenchmarkState(
+    val isRunning: Boolean = false,
+    val statusText: String? = null,
+    val rows: List<BenchmarkRow> = emptyList(),
+    val gpuUnavailableMessage: String? = null
+)
+
 /**
- * Owns the active [MonitorSession], bridges [CareState] + [CareEvent] to Compose,
- * persists events and per-minute summaries to Room on Dispatchers.IO, restores engine
- * deadlines across restarts, and drives voice ([Speaker]) + vibration ([Haptics]).
+ * Owns the active [MonitorSession], enforces [ModelSelector] policy, bridges [CareState] + [CareEvent]
+ * to Compose, persists events/summaries/perf_samples to Room, handles failures/thermal throttling,
+ * and drives strictly-offline voice ([Speaker]) + vibration ([Haptics]).
  */
 class MonitorViewModel(
     appContext: Context,
@@ -53,12 +83,14 @@ class MonitorViewModel(
     val repository: KarvatRepository
 ) : ViewModel() {
 
+    private val appCtx = appContext.applicationContext
     private val clock = SystemTimeClock()
-    val loadedModelState: LoadedLrModelState = PostureModelLoader.loadFromAssets(appContext)
-    private val cameraSource = CameraPostureSource(appContext, configStore, clock)
+    val loadedModelState: LoadedLrModelState = PostureModelLoader.loadFromAssets(appCtx)
+    private val cameraSource = CameraPostureSource(appCtx, configStore, clock)
     private val fakeSource = FakePostureSource(clock)
-    private val speaker = Speaker(appContext)
-    private val haptics = Haptics(appContext)
+    private val speaker = Speaker(appCtx)
+    private val haptics = Haptics(appCtx)
+    private val perfMonitor = PerfMonitor(appCtx)
 
     private var activeSession: MonitorSession? = null
     private var activeSessionId: String? = null
@@ -69,11 +101,22 @@ class MonitorViewModel(
     private var eventsForwardJob: Job? = null
     private var eventStreamJob: Job? = null
     private var obsForwardJob: Job? = null
+    private var perfLoopJob: Job? = null
+    private var thermalResumeJob: Job? = null
+    private var benchmarkJob: Job? = null
 
     private var currentPlan: CarePlan? = null
     private var currentSourceMode: InputSourceMode? = null
     private var hasRestoredInitialState = false
     private var lastSavedPersistedState: PersistedEngineState? = null
+    private var pausedByLifecycle = false
+    private var lastThermalLevel: ThermalLevel = ThermalLevel.UNKNOWN
+    private var spokenPermissionMissing = false
+    private var spokenThermalHot = false
+
+    private val recentPosturesLock = Any()
+    private val recentPostures = ArrayDeque<Pair<Long, Posture>>(MAX_10MIN_SAMPLES)
+    private var benchmarkLatencies: MutableList<Int>? = null
 
     private val _careState = MutableStateFlow(CareState())
     val careState: StateFlow<CareState> = _careState.asStateFlow()
@@ -96,16 +139,44 @@ class MonitorViewModel(
     private val _voiceLanguage = MutableStateFlow(VoiceLanguage.ENGLISH)
     val voiceLanguage: StateFlow<VoiceLanguage> = _voiceLanguage.asStateFlow()
 
-    private val _postureModelChoice = MutableStateFlow(loadedModelState.defaultChoice)
+    private val _forceLrInDebug = MutableStateFlow(false)
+    val forceLrInDebug: StateFlow<Boolean> = _forceLrInDebug.asStateFlow()
+
+    private val _selectedModel = MutableStateFlow(
+        ModelSelector.select(
+            loaded = loadedModelState,
+            requestedChoice = null,
+            forceLrInDebug = false,
+            isDebugBuild = IS_DEBUG_BUILD
+        )
+    )
+    val selectedModel: StateFlow<SelectedModel> = _selectedModel.asStateFlow()
+
+    private val _postureModelChoice = MutableStateFlow(_selectedModel.value.choice)
     val postureModelChoice: StateFlow<PostureModelChoice> = _postureModelChoice.asStateFlow()
 
     private val _lastTurnFromDb = MutableStateFlow<CareEventEntity?>(null)
     val lastTurnFromDb: StateFlow<CareEventEntity?> = _lastTurnFromDb.asStateFlow()
 
+    private val _sessionStartedAtMs = MutableStateFlow(0L)
+    val sessionStartedAtMs: StateFlow<Long> = _sessionStartedAtMs.asStateFlow()
+
+    private val _last10MinCounts = MutableStateFlow<Map<Posture, Int>>(emptyMap())
+    val last10MinCounts: StateFlow<Map<Posture, Int>> = _last10MinCounts.asStateFlow()
+
+    private val _last10MinUnclearPct = MutableStateFlow(0f)
+    val last10MinUnclearPct: StateFlow<Float> = _last10MinUnclearPct.asStateFlow()
+
+    private val _benchmarkState = MutableStateFlow(BenchmarkState())
+    val benchmarkState: StateFlow<BenchmarkState> = _benchmarkState.asStateFlow()
+
     val isCameraActive: StateFlow<Boolean> = cameraSource.isActive
     val cameraError: StateFlow<String?> = cameraSource.cameraError
+    val cameraPermissionMissing: StateFlow<Boolean> = cameraSource.permissionMissing
+    val activeBackend: StateFlow<String> = cameraSource.backend
     val fakeSelectedPosture: StateFlow<Posture> = fakeSource.selectedPosture
     val voiceAvailability: StateFlow<VoiceAvailability> = speaker.availability
+    val perfSnapshot: StateFlow<PerfSnapshot> = perfMonitor.snapshot
 
     init {
         viewModelScope.launch {
@@ -115,22 +186,39 @@ class MonitorViewModel(
             repository.observeLatestResetTurn().collect { _lastTurnFromDb.value = it }
         }
         viewModelScope.launch {
+            speaker.availability.collect { avail ->
+                val sid = activeSessionId
+                if (avail.initialized && sid != null) {
+                    speaker.logSessionVoice(sid)
+                }
+            }
+        }
+        viewModelScope.launch {
+            cameraSource.runtimeNotice.collect { (kind, message) ->
+                handleCameraRuntimeNotice(kind, message)
+            }
+        }
+        viewModelScope.launch {
             preferencesStore.preferencesFlow.collect { prefs ->
                 _plan.value = prefs.carePlan
                 _rotationOrder.value = prefs.rotationOrder
                 _sourceMode.value = prefs.sourceMode
                 _voiceLanguage.value = prefs.voiceLanguage
+                _forceLrInDebug.value = prefs.forceLrInDebug
                 speaker.setLanguage(prefs.voiceLanguage)
+                activeSessionId?.let { speaker.logSessionVoice(it) }
 
-                val requestedModel = prefs.postureModelChoice ?: loadedModelState.defaultChoice
-                val effectiveModel = if (requestedModel == PostureModelChoice.LR_V1 && loadedModelState.model == null) {
-                    PostureModelChoice.RULES_V0
-                } else {
-                    requestedModel
-                }
-                _postureModelChoice.value = effectiveModel
-                cameraSource.setClassifier(
-                    PostureModelLoader.classifierFor(effectiveModel, loadedModelState)
+                val resolvedModel = ModelSelector.select(
+                    loaded = loadedModelState,
+                    requestedChoice = prefs.postureModelChoice,
+                    forceLrInDebug = prefs.forceLrInDebug,
+                    isDebugBuild = IS_DEBUG_BUILD
+                )
+                _selectedModel.value = resolvedModel
+                _postureModelChoice.value = resolvedModel.choice
+                cameraSource.setModelSelection(
+                    classifier = resolvedModel.classifier,
+                    reportLeftRight = resolvedModel.reportLeftRight
                 )
 
                 val loadedPlan = prefs.carePlan
@@ -155,8 +243,42 @@ class MonitorViewModel(
         cameraSource.detachLifecycle()
     }
 
+    fun onCameraPermissionResult(granted: Boolean) {
+        if (granted) {
+            spokenPermissionMissing = false
+            cameraSource.recheckPermissionAndBind()
+        }
+    }
+
+    /** Pauses camera source cleanly when app is backgrounded or screen locks (no background monitoring). */
+    fun onAppBackgrounded() {
+        val session = activeSession ?: return
+        val stateType = session.state.value.type
+        if (stateType == CareStateType.SETUP || stateType == CareStateType.PAUSED) return
+        pausedByLifecycle = true
+        haptics.stop()
+        speaker.stop()
+        flushAggregator()
+        session.pause("Paused: app not visible")
+    }
+
+    /** Resumes into CALIBRATING view re-check when returning from background/lock screen. */
+    fun onAppForegrounded() {
+        if (pausedByLifecycle) {
+            pausedByLifecycle = false
+            activeSession?.resume()
+        }
+        if (_sourceMode.value == InputSourceMode.CAMERA) {
+            cameraSource.recheckPermissionAndBind()
+        }
+    }
+
     fun selectFakePosture(posture: Posture) {
         fakeSource.selectPosture(posture)
+    }
+
+    fun testVoice() {
+        speaker.speakTestSample()
     }
 
     fun confirm(side: Posture? = null) {
@@ -179,6 +301,7 @@ class MonitorViewModel(
     }
 
     fun pause() {
+        pausedByLifecycle = false
         haptics.stop()
         speaker.stop()
         flushAggregator()
@@ -186,7 +309,146 @@ class MonitorViewModel(
     }
 
     fun resume() {
+        pausedByLifecycle = false
         activeSession?.resume()
+    }
+
+    fun refreshStats() {
+        perfMonitor.refreshSnapshot(clock.now())
+    }
+
+    fun exportPerfCsv(context: Context) {
+        viewModelScope.launch {
+            val samples = repository.getAllPerfSamples()
+            val toWrite = if (samples.isNotEmpty()) {
+                samples
+            } else {
+                val sid = activeSessionId ?: "snapshot"
+                listOf(perfMonitor.captureSampleEntity(sid, clock.now()))
+            }
+            val file = PerfCsvStore.writePerfCsv(context, toWrite, clock.now())
+            PerfCsvStore.shareCsv(context, file)
+        }
+    }
+
+    /** Runs 60 s CPU followed by 60 s GPU on the live camera and records p50/p95/samples. */
+    fun startBenchmark() {
+        if (benchmarkJob?.isActive == true) return
+        if (_sourceMode.value != InputSourceMode.CAMERA) {
+            _benchmarkState.value = BenchmarkState(
+                isRunning = false,
+                statusText = "Switch input source to Camera to benchmark",
+                rows = emptyList()
+            )
+            return
+        }
+
+        benchmarkJob = viewModelScope.launch {
+            val results = mutableListOf<BenchmarkRow>()
+            try {
+                cameraSource.switchBackend(useGpu = false)
+                _benchmarkState.value = BenchmarkState(
+                    isRunning = true,
+                    statusText = "Benchmarking CPU (60 s)...",
+                    rows = emptyList()
+                )
+                val cpuRow = collectBenchmarkPhase("CPU")
+                results.add(cpuRow)
+
+                val gpuActive = cameraSource.switchBackend(useGpu = true)
+                var gpuMessage: String? = null
+                if (gpuActive) {
+                    _benchmarkState.value = BenchmarkState(
+                        isRunning = true,
+                        statusText = "Benchmarking GPU (60 s)...",
+                        rows = results.toList()
+                    )
+                    val gpuRow = collectBenchmarkPhase("GPU")
+                    results.add(gpuRow)
+                } else {
+                    gpuMessage = "GPU not available: CPU only"
+                }
+
+                cameraSource.switchBackend(useGpu = false)
+                val summaryMd = buildBenchmarkMarkdown(results, gpuMessage)
+                PerfCsvStore.saveBenchmarkSummary(appCtx, summaryMd)
+
+                _benchmarkState.value = BenchmarkState(
+                    isRunning = false,
+                    statusText = "Benchmark complete",
+                    rows = results.toList(),
+                    gpuUnavailableMessage = gpuMessage
+                )
+            } catch (t: Throwable) {
+                cameraSource.switchBackend(useGpu = false)
+                _benchmarkState.value = BenchmarkState(
+                    isRunning = false,
+                    statusText = "Benchmark stopped: ${t.message ?: "error"}",
+                    rows = results.toList()
+                )
+            } finally {
+                benchmarkLatencies = null
+            }
+        }
+    }
+
+    private suspend fun collectBenchmarkPhase(backendLabel: String): BenchmarkRow {
+        val bucket = mutableListOf<Int>()
+        benchmarkLatencies = bucket
+        delay(Config.BENCHMARK_PHASE_MS)
+        val snapshot = bucket.toList()
+        benchmarkLatencies = null
+        return BenchmarkRow(
+            backend = backendLabel,
+            p50Ms = PerfAnalytics.percentile(snapshot, 50),
+            p95Ms = PerfAnalytics.percentile(snapshot, 95),
+            samples = snapshot.size
+        )
+    }
+
+    private fun buildBenchmarkMarkdown(rows: List<BenchmarkRow>, gpuNote: String?): String = buildString {
+        appendLine("| Backend | p50 (ms) | p95 (ms) | Samples |")
+        appendLine("| --- | --- | --- | --- |")
+        for (row in rows) {
+            appendLine("| ${row.backend} | ${row.p50Ms} | ${row.p95Ms} | ${row.samples} |")
+        }
+        if (gpuNote != null) {
+            appendLine()
+            appendLine("Note: $gpuNote")
+        }
+    }
+
+    private fun handleCameraRuntimeNotice(kind: FailureKind, message: String) {
+        when (kind) {
+            FailureKind.CAMERA_BUSY,
+            FailureKind.CAMERA_DISCONNECTED -> {
+                activeSession?.onSourceFailure(message)
+            }
+
+            FailureKind.CAMERA_PERMISSION_MISSING -> {
+                if (!spokenPermissionMissing) {
+                    spokenPermissionMissing = true
+                    speaker.speakNotice("Camera permission needed")
+                }
+            }
+
+            FailureKind.GPU_DELEGATE_FAILED -> {
+                val sid = activeSessionId
+                if (sid != null) {
+                    viewModelScope.launch {
+                        repository.updateSessionBackend(sid, "CPU")
+                    }
+                }
+                perfMonitor.updateRuntimeConfig(
+                    backend = "CPU",
+                    sampleMs = cameraSource.currentSampleIntervalMs(),
+                    thermalBanner = perfMonitor.snapshot.value.thermalBanner
+                )
+            }
+
+            FailureKind.THERMAL_SEVERE_PLUS,
+            FailureKind.APP_NOT_VISIBLE -> Unit
+        }
     }
 
     private fun syncSession(
@@ -219,21 +481,41 @@ class MonitorViewModel(
 
         currentPlan = newPlan
         currentSourceMode = newSourceMode
+        perfMonitor.resetSession()
+        synchronized(recentPosturesLock) {
+            recentPostures.clear()
+        }
+        _last10MinCounts.value = emptyMap()
+        _last10MinUnclearPct.value = 0f
 
         val sessionId = UUID.randomUUID().toString()
         activeSessionId = sessionId
+        val startedAt = clock.now()
+        _sessionStartedAtMs.value = startedAt
+        speaker.logSessionVoice(sessionId)
+
         val sessionAggregator = ObservationAggregator(sessionId)
         aggregator = sessionAggregator
 
         val backendLabel = if (newSourceMode == InputSourceMode.FAKE) {
             FakePostureSource.BACKEND_FAKE
         } else {
-            "CPU"
+            cameraSource.backend.value
         }
+        perfMonitor.updateRuntimeConfig(
+            backend = backendLabel,
+            sampleMs = if (newSourceMode == InputSourceMode.CAMERA) {
+                cameraSource.currentSampleIntervalMs()
+            } else {
+                sampleMs
+            },
+            thermalBanner = null
+        )
+
         viewModelScope.launch {
             repository.startSession(
                 sessionId = sessionId,
-                startedAt = clock.now(),
+                startedAt = startedAt,
                 cameraConfig = latestCameraConfig,
                 poseBackend = backendLabel,
                 demoMode = newPlan.demoMode
@@ -279,6 +561,9 @@ class MonitorViewModel(
             session.latestObservation.collect { observation ->
                 _latestObservation.value = observation
                 if (observation != null) {
+                    perfMonitor.recordInference(observation.inferenceMs, observation.backend, observation.timeMs)
+                    benchmarkLatencies?.add(observation.inferenceMs)
+                    record10MinPosture(observation)
                     val completedMinute = sessionAggregator.add(observation)
                     if (completedMinute != null) {
                         repository.upsertObservationMinute(completedMinute)
@@ -286,7 +571,130 @@ class MonitorViewModel(
                 }
             }
         }
+
+        startPerfAndThermalLoop(sessionId, newPlan, newSourceMode)
         session.startSession()
+    }
+
+    private fun startPerfAndThermalLoop(
+        sessionId: String,
+        plan: CarePlan,
+        mode: InputSourceMode
+    ) {
+        perfLoopJob?.cancel()
+        perfLoopJob = viewModelScope.launch {
+            evaluateThermalAndRecordSample(sessionId, plan, mode, forceInsert = false)
+            while (isActive) {
+                delay(Config.PERF_SAMPLE_INTERVAL_MS)
+                evaluateThermalAndRecordSample(sessionId, plan, mode, forceInsert = true)
+            }
+        }
+    }
+
+    private suspend fun evaluateThermalAndRecordSample(
+        sessionId: String,
+        plan: CarePlan,
+        mode: InputSourceMode,
+        forceInsert: Boolean
+    ) {
+        val telemetry = perfMonitor.readDeviceTelemetry()
+        val thermalChanged = lastThermalLevel != ThermalLevel.UNKNOWN &&
+            telemetry.thermalLevel != lastThermalLevel
+        lastThermalLevel = telemetry.thermalLevel
+
+        val baseSampleMs = if (plan.demoMode) Config.SAMPLE_MS_DEMO else Config.SAMPLE_MS_CARE
+        val decision = ThermalGovernor.evaluate(telemetry.thermalLevel, baseSampleMs)
+
+        if (mode == InputSourceMode.CAMERA) {
+            when (decision.action) {
+                ThermalActionKind.NORMAL_INTERVAL -> {
+                    spokenThermalHot = false
+                    cameraSource.setThermalMultiplier(1)
+                    cameraSource.setThermalPaused(false)
+                }
+
+                ThermalActionKind.DOUBLE_INTERVAL -> {
+                    spokenThermalHot = false
+                    cameraSource.setThermalMultiplier(2)
+                    cameraSource.setThermalPaused(false)
+                }
+
+                ThermalActionKind.PAUSE_INFERENCE -> {
+                    cameraSource.setThermalPaused(true)
+                    activeSession?.onSourceFailure(decision.statusMessage ?: "Paused: phone hot")
+                    if (!spokenThermalHot) {
+                        spokenThermalHot = true
+                        speaker.speakNotice("Monitoring paused. Phone is hot.")
+                    }
+                    scheduleThermalResume(sessionId, plan, mode)
+                }
+            }
+        }
+
+        val activeBackendLabel = if (mode == InputSourceMode.CAMERA) {
+            cameraSource.backend.value
+        } else {
+            FakePostureSource.BACKEND_FAKE
+        }
+        perfMonitor.updateRuntimeConfig(
+            backend = activeBackendLabel,
+            sampleMs = decision.sampleIntervalMs,
+            thermalBanner = decision.statusMessage
+        )
+
+        if (forceInsert || thermalChanged) {
+            val sample = perfMonitor.captureSampleEntity(sessionId, clock.now())
+            repository.insertPerfSample(sample)
+        } else {
+            perfMonitor.refreshSnapshot(clock.now())
+        }
+    }
+
+    private fun scheduleThermalResume(
+        sessionId: String,
+        plan: CarePlan,
+        mode: InputSourceMode
+    ) {
+        if (thermalResumeJob?.isActive == true) return
+        thermalResumeJob = viewModelScope.launch {
+            delay(Config.THERMAL_SEVERE_PAUSE_MS)
+            thermalResumeJob = null
+            if (activeSessionId == sessionId && mode == InputSourceMode.CAMERA) {
+                val nowTelemetry = perfMonitor.readDeviceTelemetry()
+                val baseMs = if (plan.demoMode) Config.SAMPLE_MS_DEMO else Config.SAMPLE_MS_CARE
+                val next = ThermalGovernor.evaluate(nowTelemetry.thermalLevel, baseMs)
+                if (next.action != ThermalActionKind.PAUSE_INFERENCE) {
+                    spokenThermalHot = false
+                    cameraSource.setThermalPaused(false)
+                    evaluateThermalAndRecordSample(sessionId, plan, mode, forceInsert = true)
+                } else {
+                    scheduleThermalResume(sessionId, plan, mode)
+                }
+            }
+        }
+    }
+
+    private fun record10MinPosture(observation: PostureObservation) {
+        val cutoff = observation.timeMs - TEN_MINUTES_MS
+        val counts = LinkedHashMap<Posture, Int>()
+        var total = 0
+        var unclear = 0
+        synchronized(recentPosturesLock) {
+            if (recentPostures.size >= MAX_10MIN_SAMPLES) {
+                recentPostures.removeFirst()
+            }
+            recentPostures.addLast(observation.timeMs to observation.posture)
+            while (recentPostures.isNotEmpty() && recentPostures.first().first < cutoff) {
+                recentPostures.removeFirst()
+            }
+            for ((_, posture) in recentPostures) {
+                counts[posture] = (counts[posture] ?: 0) + 1
+                total++
+                if (!posture.isValid) unclear++
+            }
+        }
+        _last10MinCounts.value = counts
+        _last10MinUnclearPct.value = if (total > 0) (unclear * 100f) / total else 0f
     }
 
     private fun handleCareEvent(
@@ -340,6 +748,12 @@ class MonitorViewModel(
                 repository.endSession(oldSessionId, clock.now())
             }
         }
+        perfLoopJob?.cancel()
+        perfLoopJob = null
+        thermalResumeJob?.cancel()
+        thermalResumeJob = null
+        benchmarkJob?.cancel()
+        benchmarkJob = null
         stateForwardJob?.cancel()
         eventsForwardJob?.cancel()
         eventStreamJob?.cancel()
@@ -373,5 +787,10 @@ class MonitorViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return MonitorViewModel(appContext, preferencesStore, configStore, repository) as T
         }
+    }
+
+    private companion object {
+        const val TEN_MINUTES_MS = 10 * 60_000L
+        const val MAX_10MIN_SAMPLES = 2_000
     }
 }

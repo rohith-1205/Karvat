@@ -1,7 +1,10 @@
 package karvat.app.ui
 
+import android.Manifest
 import android.app.Activity
 import android.view.WindowManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -61,6 +64,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import karvat.app.care.MonitorViewModel
 import karvat.app.data.CareEventEntity
 import karvat.app.data.InputSourceMode
+import karvat.app.pose.SelectedModel
 import karvat.app.ui.theme.AmberAccent
 import karvat.app.ui.theme.CoralAlert
 import karvat.app.ui.theme.DarkInk
@@ -83,41 +87,32 @@ import kotlin.math.roundToInt
 
 private const val NIGHT_DIM_DELAY_MS = 30_000L
 
-/** Entry point for MonitorScreen; enforces camera permission only when Camera source is selected. */
+/** Entry point for MonitorScreen; keeps turning clock & alerts active even if camera permission is missing. */
 @Composable
 fun MonitorRoute(
     viewModel: MonitorViewModel,
+    onOpenStats: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenHistory: () -> Unit,
     onBackToSetup: () -> Unit
 ) {
-    val sourceMode by viewModel.sourceMode.collectAsState()
-    if (sourceMode == InputSourceMode.CAMERA) {
-        CameraAccessGate(onBack = onBackToSetup) {
-            MonitorScreen(
-                viewModel = viewModel,
-                onOpenSettings = onOpenSettings,
-                onOpenHistory = onOpenHistory
-            )
-        }
-    } else {
-        MonitorScreen(
-            viewModel = viewModel,
-            onOpenSettings = onOpenSettings,
-            onOpenHistory = onOpenHistory
-        )
-    }
+    MonitorScreen(
+        viewModel = viewModel,
+        onOpenStats = onOpenStats,
+        onOpenSettings = onOpenSettings,
+        onOpenHistory = onOpenHistory
+    )
 }
 
 /** Main bedside turning monitor screen with live posture card, countdown, night mode, and alerts. */
 @Composable
 fun MonitorScreen(
     viewModel: MonitorViewModel,
+    onOpenStats: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenHistory: () -> Unit
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
 
     val careState by viewModel.careState.collectAsState()
@@ -129,7 +124,17 @@ fun MonitorScreen(
     val rotationOrder by viewModel.rotationOrder.collectAsState()
     val isCameraActive by viewModel.isCameraActive.collectAsState()
     val cameraError by viewModel.cameraError.collectAsState()
+    val permissionMissing by viewModel.cameraPermissionMissing.collectAsState()
     val fakeSelectedPosture by viewModel.fakeSelectedPosture.collectAsState()
+    val selectedModel by viewModel.selectedModel.collectAsState()
+    val voiceLanguage by viewModel.voiceLanguage.collectAsState()
+    val voiceAvailability by viewModel.voiceAvailability.collectAsState()
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.onCameraPermissionResult(granted)
+    }
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var lastTouchMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -141,18 +146,6 @@ fun MonitorScreen(
         val previous = view.keepScreenOn
         view.keepScreenOn = true
         onDispose { view.keepScreenOn = previous }
-    }
-
-    // Attach CameraX lifecycle only when using Camera source.
-    DisposableEffect(lifecycleOwner, sourceMode) {
-        if (sourceMode == InputSourceMode.CAMERA) {
-            viewModel.attachCameraLifecycle(lifecycleOwner)
-        } else {
-            viewModel.detachCameraLifecycle()
-        }
-        onDispose {
-            viewModel.detachCameraLifecycle()
-        }
     }
 
     // 1-second UI clock for smooth countdowns and night-mode auto-dim check.
@@ -236,7 +229,9 @@ fun MonitorScreen(
                 MonitorTopBar(
                     stateType = careState.type,
                     patientAlias = plan?.patientAlias ?: "Patient",
+                    selectedModel = selectedModel,
                     showCameraActiveDot = sourceMode == InputSourceMode.CAMERA && isCameraActive,
+                    onOpenStats = onOpenStats,
                     onOpenHistory = onOpenHistory,
                     onOpenSettings = onOpenSettings
                 )
@@ -256,9 +251,56 @@ fun MonitorScreen(
                     )
                 }
 
-                if (cameraError != null && sourceMode == InputSourceMode.CAMERA) {
+                val voiceBanner = voiceAvailability.statusBanner(voiceLanguage)
+                if (voiceBanner == "Voice unavailable on this phone") {
                     BannerStrip(
-                        text = "Camera error: $cameraError",
+                        text = voiceBanner,
+                        containerColor = CoralAlert,
+                        contentColor = DarkInk
+                    )
+                }
+
+                if (permissionMissing && sourceMode == InputSourceMode.CAMERA) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = CoralAlert.copy(alpha = 0.2f),
+                        border = BorderStroke(1.5.dp, CoralAlert)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Camera permission needed",
+                                modifier = Modifier.weight(1f).padding(end = 10.dp),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = CoralAlert,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Button(
+                                onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = CoralAlert,
+                                    contentColor = DarkInk
+                                )
+                            ) {
+                                Text("Grant", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                } else if (cameraError != null && sourceMode == InputSourceMode.CAMERA) {
+                    BannerStrip(
+                        text = cameraError!!,
+                        containerColor = CoralAlert,
+                        contentColor = DarkInk
+                    )
+                } else if (careState.type == CareStateType.VIEW_LOST && careState.viewLostReason != null) {
+                    BannerStrip(
+                        text = careState.viewLostReason!!,
                         containerColor = CoralAlert,
                         contentColor = DarkInk
                     )
@@ -330,7 +372,9 @@ fun MonitorScreen(
 private fun MonitorTopBar(
     stateType: CareStateType,
     patientAlias: String,
+    selectedModel: SelectedModel,
     showCameraActiveDot: Boolean,
+    onOpenStats: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -341,7 +385,10 @@ private fun MonitorTopBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             StateBadge(stateType = stateType)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = onOpenStats) {
+                    Text("Stats")
+                }
                 OutlinedButton(onClick = onOpenHistory) {
                     Text("History")
                 }
@@ -356,11 +403,43 @@ private fun MonitorTopBar(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = patientAlias,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = patientAlias,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, Mint.copy(alpha = 0.6f))
+                ) {
+                    Text(
+                        text = selectedModel.choice.label,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Mint,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (selectedModel.isExperimental) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = AmberAccent
+                    ) {
+                        Text(
+                            text = "Experimental — not validated",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = DarkInk,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
             if (showCameraActiveDot) {
                 PulsingCameraIndicator()
             }

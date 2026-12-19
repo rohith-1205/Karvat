@@ -11,4 +11,5 @@
     <string name="tts_side_right">right</string>
     <string name="tts_side_back">back</string>
     <string name="tts_side_other">other</string>
+    <string name="tts_test_sample">Karvat offline voice check. Reminders stay on this device.</string>
 </resources>

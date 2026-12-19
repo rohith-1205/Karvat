@@ -11,4 +11,5 @@
     <string name="tts_side_right">வலது</string>
     <string name="tts_side_back">பின்புற</string>
     <string name="tts_side_other">மற்ற</string>
+    <string name="tts_test_sample">கர்வத் ஆஃப்லைன் குரல் சோதனை. நினைவூட்டல்கள் இந்த சாதனத்திலேயே இருக்கும்.</string>
 </resources>

@@ -105,5 +105,16 @@
     "n_subjects": 4,
     "n_rows": 2419,
     "date": "2026-12-18"
+  },
+  "evaluation": {
+    "method": "LOSO",
+    "n_subjects": 4,
+    "n_rows": 2419,
+    "lr_macro_f1": 1.0,
+    "rules_macro_f1": 1.0,
+    "lr_balanced_acc_lr": 1.0,
+    "report_left_right": true,
+    "synthetic": true,
+    "model_version": "lr_v1"
   }
 }

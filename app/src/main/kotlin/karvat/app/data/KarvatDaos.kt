@@ -80,4 +80,13 @@ interface ObservationMinuteDao {
 interface PerfSampleDao {
     @Insert
     suspend fun insert(sample: PerfSampleEntity): Long
+
+    @Query("SELECT * FROM perf_sample WHERE sessionId = :sessionId ORDER BY t ASC")
+    fun observeForSession(sessionId: String): Flow<List<PerfSampleEntity>>
+
+    @Query("SELECT * FROM perf_sample ORDER BY t DESC LIMIT :limit")
+    fun observeRecent(limit: Int): Flow<List<PerfSampleEntity>>
+
+    @Query("SELECT * FROM perf_sample ORDER BY t ASC")
+    suspend fun getAll(): List<PerfSampleEntity>
 }

@@ -12,6 +12,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,14 +22,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import karvat.app.camera.CameraConfigStore
 import karvat.app.care.MonitorViewModel
 import karvat.app.data.AppPreferences
 import karvat.app.data.AppPreferencesStore
+import karvat.app.data.InputSourceMode
 import karvat.app.data.KarvatDb
 import karvat.app.data.KarvatRepository
 import karvat.app.debug.DebugDatasetRoute
+import karvat.app.debug.DebugTrialsRoute
 import karvat.app.ui.CalibrateRoute
 import karvat.app.ui.CarePlanScreen
 import karvat.app.ui.ConsentScreen
@@ -36,17 +42,20 @@ import karvat.app.ui.DebugPoseRoute
 import karvat.app.ui.HistoryScreen
 import karvat.app.ui.MonitorRoute
 import karvat.app.ui.SettingsScreen
+import karvat.app.ui.StatsScreen
 import karvat.app.ui.theme.KarvatTheme
 import kotlinx.coroutines.launch
 
 private enum class AppSubScreen {
     NONE,
     HISTORY,
+    STATS,
     SETTINGS,
     CARE_PLAN,
     CALIBRATE,
     POSE_DEBUG,
-    DATASET
+    DATASET,
+    TRIALS
 }
 
 class MainActivity : ComponentActivity() {
@@ -150,6 +159,7 @@ private fun MainMonitorFlow(
 ) {
     val scope = rememberCoroutineScope()
     val activity = LocalContext.current as ComponentActivity
+    val lifecycleOwner = LocalLifecycleOwner.current
     val appContext = activity.applicationContext
     val monitorViewModel = remember(activity) {
         ViewModelProvider(
@@ -158,13 +168,45 @@ private fun MainMonitorFlow(
         )[MonitorViewModel::class.java]
     }
     val voiceAvailability by monitorViewModel.voiceAvailability.collectAsState()
-    val postureModelChoice by monitorViewModel.postureModelChoice.collectAsState()
+    val selectedModel by monitorViewModel.selectedModel.collectAsState()
+    val forceLrInDebug by monitorViewModel.forceLrInDebug.collectAsState()
 
     var subScreen by remember { mutableStateOf(AppSubScreen.NONE) }
+
+    // Pause monitoring cleanly on app background / screen lock and re-check view on return.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> monitorViewModel.onAppBackgrounded()
+                Lifecycle.Event.ON_START -> monitorViewModel.onAppForegrounded()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Keep CameraPostureSource attached across Monitor/Stats/Trials, but release for preview tools.
+    val subScreenOwnsCamera = subScreen == AppSubScreen.CALIBRATE ||
+        subScreen == AppSubScreen.POSE_DEBUG ||
+        subScreen == AppSubScreen.DATASET
+    DisposableEffect(lifecycleOwner, prefs.sourceMode, subScreenOwnsCamera) {
+        if (prefs.sourceMode == InputSourceMode.CAMERA && !subScreenOwnsCamera) {
+            monitorViewModel.attachCameraLifecycle(lifecycleOwner)
+        } else {
+            monitorViewModel.detachCameraLifecycle()
+        }
+        onDispose {
+            monitorViewModel.detachCameraLifecycle()
+        }
+    }
 
     when (subScreen) {
         AppSubScreen.NONE -> MonitorRoute(
             viewModel = monitorViewModel,
+            onOpenStats = { subScreen = AppSubScreen.STATS },
             onOpenSettings = { subScreen = AppSubScreen.SETTINGS },
             onOpenHistory = { subScreen = AppSubScreen.HISTORY },
             onBackToSetup = { subScreen = AppSubScreen.SETTINGS }
@@ -173,29 +215,40 @@ private fun MainMonitorFlow(
             repository = repository,
             onBack = { subScreen = AppSubScreen.NONE }
         )
+        AppSubScreen.STATS -> StatsScreen(
+            viewModel = monitorViewModel,
+            onBack = { subScreen = AppSubScreen.NONE }
+        )
         AppSubScreen.SETTINGS -> SettingsScreen(
             sourceMode = prefs.sourceMode,
             plan = prefs.carePlan,
             voiceLanguage = prefs.voiceLanguage,
             voiceAvailability = voiceAvailability,
-            postureModelChoice = postureModelChoice,
+            selectedModel = selectedModel,
             loadedModelState = monitorViewModel.loadedModelState,
+            forceLrInDebug = forceLrInDebug,
             onSelectSource = { mode ->
                 scope.launch { preferencesStore.setSourceMode(mode) }
             },
             onSelectVoiceLanguage = { language ->
                 scope.launch { preferencesStore.setVoiceLanguage(language) }
             },
+            onTestVoice = monitorViewModel::testVoice,
             onSelectPostureModel = { choice ->
                 scope.launch { preferencesStore.setPostureModelChoice(choice) }
+            },
+            onToggleForceLrDebug = { enabled ->
+                scope.launch { preferencesStore.setForceLrInDebug(enabled) }
             },
             onToggleDemoMode = { enabled ->
                 scope.launch { preferencesStore.setDemoMode(enabled) }
             },
+            onOpenStats = { subScreen = AppSubScreen.STATS },
             onOpenCarePlan = { subScreen = AppSubScreen.CARE_PLAN },
             onOpenCalibrate = { subScreen = AppSubScreen.CALIBRATE },
             onOpenPoseDebug = { subScreen = AppSubScreen.POSE_DEBUG },
             onOpenDataset = { subScreen = AppSubScreen.DATASET },
+            onOpenTrials = { subScreen = AppSubScreen.TRIALS },
             onBack = { subScreen = AppSubScreen.NONE }
         )
         AppSubScreen.CARE_PLAN -> CarePlanScreen(
@@ -226,6 +279,11 @@ private fun MainMonitorFlow(
         )
         AppSubScreen.DATASET -> DebugDatasetRoute(
             configStore = configStore,
+            onBack = { subScreen = AppSubScreen.SETTINGS }
+        )
+        AppSubScreen.TRIALS -> DebugTrialsRoute(
+            viewModel = monitorViewModel,
+            preferencesStore = preferencesStore,
             onBack = { subScreen = AppSubScreen.SETTINGS }
         )
     }

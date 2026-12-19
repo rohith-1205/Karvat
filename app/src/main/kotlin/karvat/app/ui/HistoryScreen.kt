@@ -138,11 +138,13 @@ fun HistoryScreen(
                     when (item) {
                         is HistoryTimelineItem.TurnRow -> "turn_${item.id}"
                         is HistoryTimelineItem.AlertRow -> "alert_${item.id}"
+                        is HistoryTimelineItem.StatusRow -> "status_${item.id}"
                     }
                 }) { item ->
                     when (item) {
                         is HistoryTimelineItem.TurnRow -> TurnTimelineCard(item)
                         is HistoryTimelineItem.AlertRow -> AlertTimelineRow(item)
+                        is HistoryTimelineItem.StatusRow -> StatusTimelineRow(item)
                     }
                 }
             }
@@ -413,6 +415,36 @@ private fun AlertTimelineRow(item: HistoryTimelineItem.AlertRow) {
             )
             Text(
                 text = ackText,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatusTimelineRow(item: HistoryTimelineItem.StatusRow) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = DeepTeal,
+        border = BorderStroke(1.dp, PostureGrey.copy(alpha = 0.6f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = item.label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = formatClockTime(item.timestampMs),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
