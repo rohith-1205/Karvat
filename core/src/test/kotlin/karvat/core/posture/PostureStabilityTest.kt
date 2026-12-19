@@ -139,7 +139,7 @@ class PostureStabilityTest {
 
     @Test
     fun `blanket-like noisy roll returns UNCLEAR and does not trigger ChangeDetected or reset CareEngine clock`() {
-        val clock = FakeClock(startMs = 0L)
+        val clock = FakeClock(start = 0L)
         val plan = CarePlan(patientAlias = "Bed 1", intervalMin = 120, graceMin = 15, demoMode = true)
         val engine = CareEngine(clock = clock, plan = plan)
         engine.start(Posture.SUPINE)
@@ -151,7 +151,7 @@ class PostureStabilityTest {
         val noisyRolls = listOf(10f, 65f, -20f, 80f, 5f, 70f, -15f, 85f, 12f, 75f)
         for ((idx, angle) in noisyRolls.withIndex()) {
             val nowMs = (idx + 1) * 1_000L
-            clock.set(nowMs)
+            clock.advance(nowMs - clock.now())
             val result = stabilizer.update3d(angle, 0.85f, nowMs, sideSign = 1, reportLeftRight = false, hasSupineRef = true)
             if (idx >= 2) {
                 assertEquals(Posture.UNCLEAR, result.posture)
