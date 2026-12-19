@@ -48,25 +48,26 @@ class LrClassifier(private val model: LrModel) : PostureClassifier {
 
     /** Returns per-class softmax probabilities for [f] aligned with [config.sideSign]. */
     fun probabilities(f: Features, config: CameraConfig): Map<Posture, Float> =
-        probabilitiesFromRaw(f.toArray(), config.sideSign)
+        probabilitiesFromRaw(f.toArray(featureCount), config.sideSign)
 
     /**
-     * Computes per-class probabilities directly from a 12-element feature vector [rawFeatures].
+     * Computes per-class probabilities directly from a feature vector [rawFeatures] matching
+     * `model.featureNames.size` (12 legacy or 15 with 3D roll + perpendicular shoulder width).
      *
      * Side-sign alignment:
      * Features f3..f9 (`noseOffset`, `earVisDiff`, `eyeVisDiff`, `shoulderVisDiff`,
-     * `hipVisDiff`, `shoulderOrder`, `hipOrder`) encode lateral sign relative to the camera's
-     * mounting side. When the phone's calibrated `sideSign` is opposite to `model.trainedSideSign`
-     * (i.e. camera sits on the opposite side of the bed), those 7 signed lateral features invert
-     * sign, so we multiply them by -1 while keeping symmetric features (f1, f2, f10, f11, f12) fixed.
+     * `hipVisDiff`, `shoulderOrder`, `hipOrder`) and f13 (`rollDeg`, index 12) encode lateral sign
+     * relative to the camera's mounting side. When the phone's calibrated `sideSign` is opposite
+     * to `model.trainedSideSign`, those signed lateral features invert sign while symmetric
+     * features (f1, f2, f10, f11, f12, f14, f15) stay fixed.
      */
     fun probabilitiesFromRaw(rawFeatures: FloatArray, cameraSideSign: Int): Map<Posture, Float> {
-        require(rawFeatures.size == FEATURE_COUNT) {
-            "Expected $FEATURE_COUNT features, got ${rawFeatures.size}"
+        require(rawFeatures.size == featureCount) {
+            "Expected $featureCount features, got ${rawFeatures.size}"
         }
         val signFlip = if (cameraSideSign != model.trainedSideSign) -1.0 else 1.0
 
-        val standardized = DoubleArray(FEATURE_COUNT) { idx ->
+        val standardized = DoubleArray(featureCount) { idx ->
             val raw = rawFeatures[idx].toDouble()
             val aligned = if (idx in SIDE_SENSITIVE_INDICES) raw * signFlip else raw
             (aligned - model.mean[idx].toDouble()) / model.scale[idx].toDouble()
@@ -75,7 +76,7 @@ class LrClassifier(private val model: LrModel) : PostureClassifier {
         val logits = DoubleArray(model.classes.size) { c ->
             var acc = model.bias[c].toDouble()
             val row = model.weights[c]
-            for (j in 0 until FEATURE_COUNT) {
+            for (j in 0 until featureCount) {
                 acc += row[j].toDouble() * standardized[j]
             }
             acc
@@ -92,9 +93,10 @@ class LrClassifier(private val model: LrModel) : PostureClassifier {
         return result
     }
 
+    private val featureCount: Int = model.featureNames.size
+
     private companion object {
-        const val FEATURE_COUNT = 12
-        // 0-based indices for f3..f9: noseOffset, ear/eye/shoulder/hip vis diffs, shoulder/hip order.
-        val SIDE_SENSITIVE_INDICES = 2..8
+        // 0-based indices for f3..f9 and f13 (signed rollDeg).
+        val SIDE_SENSITIVE_INDICES = setOf(2, 3, 4, 5, 6, 7, 8, 12)
     }
 }

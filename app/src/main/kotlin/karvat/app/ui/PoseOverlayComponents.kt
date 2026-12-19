@@ -30,7 +30,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import karvat.app.ui.theme.AmberAccent
 import karvat.app.ui.theme.CoralAlert
@@ -137,15 +142,30 @@ private fun CameraPermissionScreen(
     }
 }
 
-/** Draws detected MediaPipe pose skeletons aligned with the FIT_CENTER PreviewView image rect. */
+/**
+ * Draws detected MediaPipe pose skeletons aligned with the FIT_CENTER PreviewView image rect.
+ * The tracked patient skeleton ([pickedPoseIndex]) is bold in [patientPosture]'s color;
+ * all other detected people are thin grey with a "Not tracked" label.
+ */
 @Composable
 fun PoseSkeletonOverlay(
     poses: List<List<Landmark>>,
     extraRotationDegrees: Int,
     frameWidth: Int = 480,
     frameHeight: Int = 640,
+    pickedPoseIndex: Int? = null,
+    patientPosture: Posture = Posture.NO_PERSON,
     modifier: Modifier = Modifier
 ) {
+    val textMeasurer = rememberTextMeasurer()
+    val notTrackedLabelStyle = remember {
+        TextStyle(
+            color = Color(0xFFE2E8F0),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+
     Canvas(modifier = modifier) {
         val fittedRect = FrameMapping.fittedImageRect(
             viewWidth = size.width,
@@ -153,9 +173,18 @@ fun PoseSkeletonOverlay(
             frameWidth = frameWidth,
             frameHeight = frameHeight
         )
-        poses.forEachIndexed { poseIndex, landmarks ->
-            val strokeWidth = if (poseIndex == 0) 8f else 4f
-            val jointRadius = if (poseIndex == 0) 11f else 7f
+        // Draw non-tracked poses first so the patient skeleton always sits cleanly on top.
+        val drawOrder = poses.indices.sortedBy { if (it == pickedPoseIndex) 1 else 0 }
+        for (poseIndex in drawOrder) {
+            val landmarks = poses[poseIndex]
+            val isPatient = pickedPoseIndex != null && poseIndex == pickedPoseIndex
+            val strokeWidth = if (isPatient) 9f else 3f
+            val jointRadius = if (isPatient) 10f else 5f
+            val lineColor = if (isPatient) {
+                postureColor(patientPosture).copy(alpha = 0.95f)
+            } else {
+                PostureGrey.copy(alpha = 0.65f)
+            }
 
             POSE_CONNECTIONS.forEach { (startIdx, endIdx) ->
                 if (startIdx < landmarks.size && endIdx < landmarks.size) {
@@ -172,7 +201,7 @@ fun PoseSkeletonOverlay(
                         fittedRect
                     )
                     drawLine(
-                        color = Color.White.copy(alpha = if (poseIndex == 0) 0.9f else 0.6f),
+                        color = lineColor,
                         start = Offset(start.x, start.y),
                         end = Offset(end.x, end.y),
                         strokeWidth = strokeWidth
@@ -188,9 +217,33 @@ fun PoseSkeletonOverlay(
                     fittedRect
                 )
                 drawCircle(
-                    color = jointVisibilityColor(lm.visibility),
+                    color = if (isPatient) jointVisibilityColor(lm.visibility) else PostureGrey.copy(alpha = 0.65f),
                     radius = jointRadius,
                     center = Offset(point.x, point.y)
+                )
+            }
+
+            if (!isPatient && landmarks.isNotEmpty()) {
+                val anchorLm = landmarks.getOrNull(0) ?: landmarks.first()
+                val anchor = FrameMapping.analysisToScreen(
+                    anchorLm.x,
+                    anchorLm.y,
+                    extraRotationDegrees,
+                    fittedRect
+                )
+                val measured = textMeasurer.measure("Not tracked", style = notTrackedLabelStyle)
+                val pillW = measured.size.width + 16f
+                val pillH = measured.size.height + 8f
+                val topLeftX = (anchor.x - pillW / 2f).coerceIn(0f, (size.width - pillW).coerceAtLeast(0f))
+                val topLeftY = (anchor.y - pillH - 12f).coerceIn(0f, (size.height - pillH).coerceAtLeast(0f))
+                drawRect(
+                    color = Color(0xCC0F172A),
+                    topLeft = Offset(topLeftX, topLeftY),
+                    size = Size(pillW, pillH)
+                )
+                drawText(
+                    textLayoutResult = measured,
+                    topLeft = Offset(topLeftX + 8f, topLeftY + 4f)
                 )
             }
         }

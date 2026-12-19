@@ -2,12 +2,15 @@ package karvat.core.posture
 
 import karvat.core.model.Landmark
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 
 /**
  * Scale- and translation-invariant posture features extracted in the patient's body frame.
- * Origin = hip midpoint; +y axis = hip midpoint toward shoulder midpoint; distances divided by [torsoLen].
+ * Origin = hip midpoint; +y axis = hip midpoint toward shoulder midpoint; distances divided by [torsoLen]
+ * for legacy features f1..f12. Appended features f13..f15 add 3D roll and foreshortening-safe
+ * perpendicular shoulder width.
  */
 data class Features(
     val shoulderWidth: Float,
@@ -22,9 +25,17 @@ data class Features(
     val coreVis: Float,
     val faceVis: Float,
     val torsoAngleDeg: Float,
-    val torsoLen: Float
+    val torsoLen: Float,
+    /** f13: Signed 3D roll angle in degrees relative to the calibrated supine reference normal. */
+    val rollDeg: Float = 0f,
+    /** f14: Magnitude of 3D roll angle in degrees. */
+    val absRollDeg: Float = 0f,
+    /** f15: Shoulder width perpendicular to the body axis divided by a viewing-angle-stable scale. */
+    val perpShoulderWidth: Float = shoulderWidth,
+    /** True when [rollDeg] and [absRollDeg] were computed from valid 3D world landmarks + reference. */
+    val hasRoll: Boolean = false
 ) {
-    /** Returns the 12 features f1..f12 in canonical order for rule/ML classifiers and tuning. */
+    /** Returns the legacy 12 features f1..f12 in canonical order for backward compatibility. */
     fun toArray(): FloatArray = floatArrayOf(
         shoulderWidth,
         hipWidth,
@@ -39,16 +50,47 @@ data class Features(
         faceVis,
         torsoAngleDeg
     )
+
+    /** Returns all 15 features f1..f15 in canonical order for dataset export and 15-feature models. */
+    fun toArray15(): FloatArray = floatArrayOf(
+        shoulderWidth,
+        hipWidth,
+        noseOffset,
+        earVisDiff,
+        eyeVisDiff,
+        shoulderVisDiff,
+        hipVisDiff,
+        shoulderOrder,
+        hipOrder,
+        coreVis,
+        faceVis,
+        torsoAngleDeg,
+        rollDeg,
+        absRollDeg,
+        perpShoulderWidth
+    )
+
+    /** Returns either the 12-feature or 15-feature vector matching a model's expected length. */
+    fun toArray(featureCount: Int): FloatArray = when (featureCount) {
+        12 -> toArray()
+        15 -> toArray15()
+        else -> error("Unsupported feature count: $featureCount")
+    }
 }
 
 /** Extracts body-frame posture [Features] from a single MediaPipe pose landmark list. */
 object FeatureExtractor {
 
     /**
-     * Computes [Features] for [pose] in a body-aligned frame normalized by torso length.
+     * Computes [Features] for [pose] in a body-aligned frame normalized by torso length,
+     * plus optional 3D roll features when [worldPose] and [supineNormalRef] are supplied.
      * Returns null if [pose] lacks required landmarks or if torso length is near zero.
      */
-    fun extract(pose: List<Landmark>): Features? {
+    fun extract(
+        pose: List<Landmark>,
+        worldPose: List<Landmark>? = null,
+        supineNormalRef: Vec3? = null
+    ): Features? {
         if (pose.size < PoseLandmarkIndex.MIN_REQUIRED_LANDMARKS) return null
 
         val nose = pose[PoseLandmarkIndex.NOSE]
@@ -84,14 +126,28 @@ object FeatureExtractor {
             return (dx * uxX + dy * uxY) / torsoLen
         }
 
-        val shoulderWidth = hypot(
+        val rawShoulderDist = hypot(
             leftShoulder.x - rightShoulder.x,
             leftShoulder.y - rightShoulder.y
-        ) / torsoLen
-        val hipWidth = hypot(
+        )
+        val rawHipDist = hypot(
             leftHip.x - rightHip.x,
             leftHip.y - rightHip.y
-        ) / torsoLen
+        )
+
+        // Legacy f1/f2 kept unchanged so existing datasets and 12-feature models stay compatible.
+        val shoulderWidth = rawShoulderDist / torsoLen
+        val hipWidth = rawHipDist / torsoLen
+
+        // Fixed 2D cue (f15): perpendicular width divided by max(torsoLen, rawShoulderDist).
+        // Why: from the foot of the bed torsoLen foreshortens severely while stacked side-lying
+        // shoulders still have a large 2D hypot(). Taking only the perpendicular component and
+        // avoiding division by a shrunk torsoLen prevents side-lying poses from looking SUPINE.
+        val rawPerpShoulder = abs(
+            (leftShoulder.x - rightShoulder.x) * uxX + (leftShoulder.y - rightShoulder.y) * uxY
+        )
+        val stableScale = maxOf(torsoLen, rawShoulderDist, PostureConfig.TORSO_LEN_EPSILON)
+        val perpShoulderWidth = rawPerpShoulder / stableScale
 
         val noseOffset = bodyX(nose)
         val earVisDiff = leftEar.visibility - rightEar.visibility
@@ -108,6 +164,17 @@ object FeatureExtractor {
         // Angle relative to vertical upward (0, -1) in the already-rotated frame.
         val torsoAngleDeg = (atan2(torsoDx.toDouble(), (-torsoDy).toDouble()) * RAD_TO_DEG).toFloat()
 
+        // Optional 3D roll relative to the calibrated supine chest normal.
+        val computedRoll = if (
+            worldPose != null &&
+            supineNormalRef != null &&
+            TorsoOrientation.hasUsableVisibility(worldPose)
+        ) {
+            TorsoOrientation.rollDegrees(worldPose, supineNormalRef)
+        } else {
+            null
+        }
+
         return Features(
             shoulderWidth = shoulderWidth,
             hipWidth = hipWidth,
@@ -121,7 +188,11 @@ object FeatureExtractor {
             coreVis = coreVis,
             faceVis = faceVis,
             torsoAngleDeg = torsoAngleDeg,
-            torsoLen = torsoLen
+            torsoLen = torsoLen,
+            rollDeg = computedRoll ?: 0f,
+            absRollDeg = computedRoll?.let(::abs) ?: 0f,
+            perpShoulderWidth = perpShoulderWidth,
+            hasRoll = computedRoll != null
         )
     }
 

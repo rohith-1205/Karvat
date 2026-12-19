@@ -1,22 +1,41 @@
 package karvat.app.ui.theme
 
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
-val DeepTeal = Color(0xFF0F2A2E)
-val DeepTealSurface = Color(0xFF173B40)
-val DeepTealBorder = Color(0xFF28585F)
+// Core dark bedside palette
+val AppBackground = Color(0xFF070B14)
+val SurfaceCard = Color(0xFF0F1626)
+val SurfaceElevated = Color(0xFF162036)
+val StrokeSubtle = Color(0xFF24304A)
 
-val AmberAccent = Color(0xFFF2A93B)
-val Mint = Color(0xFF2EC4A6)
-val CoralAlert = Color(0xFFF0644F)
+// Text hierarchy
+val TextPrimary = Color(0xFFF8FAFC)
+val TextSecondary = Color(0xFFA5B4CB)
+val TextMuted = Color(0xFF64748B)
 
-val OnTealText = Color(0xFFF4F8F8)
-val OnTealMuted = Color(0xFFBBD0D3)
-val DarkInk = Color(0xFF0A1D20)
+// Primary, accent, semantic tokens
+val PrimaryStart = Color(0xFF2DD4BF)
+val PrimaryEnd = Color(0xFF38BDF8)
+val PrimaryGradient = Brush.linearGradient(listOf(PrimaryStart, PrimaryEnd))
 
-val PostureTeal = Mint
-val PostureViolet = Color(0xFF6C5CE7)
-val PosturePink = Color(0xFFE8508F)
-val PostureSky = Color(0xFF2F86E8)
-val PostureGrey = Color(0xFF64748B)
-val FakeBannerRed = Color(0xFFD93829)
+val AmberAccent = Color(0xFFF6B44B)
+val SuccessGreen = Color(0xFF34D399)
+val CoralAlert = Color(0xFFFF6B6B)
+
+// Posture-specific HUD colours
+val PostureTeal = Color(0xFF2DD4BF)   // Supine
+val PostureViolet = Color(0xFFA78BFA) // Left side
+val PosturePink = Color(0xFFF472B6)   // Right side
+val PostureSky = Color(0xFF38BDF8)    // Generic Side
+val PostureGrey = Color(0xFF64748B)   // No person / inactive
+
+// Aliases kept so existing screens share the unified palette without churn.
+val DeepTeal = SurfaceCard
+val DeepTealSurface = SurfaceElevated
+val DeepTealBorder = StrokeSubtle
+val Mint = PrimaryStart
+val OnTealText = TextPrimary
+val OnTealMuted = TextSecondary
+val DarkInk = AppBackground
+val FakeBannerRed = Color(0xFFDC2626)

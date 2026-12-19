@@ -38,7 +38,9 @@ data class LrModel(
     val evaluation: LrModelMeta? = null
 ) {
     companion object {
-        val EXPECTED_FEATURE_NAMES = (1..12).map { "f$it" }
+        val LEGACY_FEATURE_NAMES = (1..12).map { "f$it" }
+        val EXPECTED_FEATURE_NAMES = (1..15).map { "f$it" }
+        val SUPPORTED_FEATURE_SETS = setOf(LEGACY_FEATURE_NAMES, EXPECTED_FEATURE_NAMES)
         val EXPECTED_CLASS_SET = setOf(Posture.SUPINE, Posture.LEFT_SIDE, Posture.RIGHT_SIDE)
 
         /**
@@ -61,8 +63,8 @@ data class LrModel(
 
             val version = root.requiredString("version")
             val featureNames = root.requiredStringList("feature_names")
-            require(featureNames == EXPECTED_FEATURE_NAMES) {
-                "Expected feature_names $EXPECTED_FEATURE_NAMES, got $featureNames"
+            require(featureNames in SUPPORTED_FEATURE_SETS) {
+                "Expected feature_names $EXPECTED_FEATURE_NAMES (or legacy $LEGACY_FEATURE_NAMES), got $featureNames"
             }
 
             val rawClasses = root.requiredStringList("classes")
@@ -74,7 +76,7 @@ data class LrModel(
                 "Expected classes $EXPECTED_CLASS_SET, got $rawClasses"
             }
 
-            val featureCount = EXPECTED_FEATURE_NAMES.size
+            val featureCount = featureNames.size
             val classCount = parsedClasses.size
 
             val mean = root.requiredFloatArray("mean", featureCount)
@@ -157,6 +159,8 @@ data class LrModel(
             val evalObj = root["evaluation"]?.jsonObject ?: return null
             val topSynthetic = root.optionalBoolean("synthetic") ?: false
             val evalSynthetic = evalObj.optionalBoolean("synthetic") ?: false
+            val parsedFeatures = root["feature_names"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                ?: emptyList()
             return LrModelMeta(
                 method = evalObj.optionalString("method") ?: "",
                 nSubjects = evalObj.optionalInt("n_subjects") ?: 0,
@@ -170,7 +174,8 @@ data class LrModel(
                 modelVersion = evalObj.optionalString("model_version")
                     ?: root.optionalString("version")
                     ?: "",
-                isValid = true
+                isValid = true,
+                featureNames = parsedFeatures
             )
         }
 

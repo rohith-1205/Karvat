@@ -42,7 +42,9 @@ import karvat.core.care.FailureKind
 import karvat.core.care.ThermalActionKind
 import karvat.core.care.ThermalGovernor
 import karvat.core.care.ThermalLevel
+import androidx.camera.view.PreviewView
 import karvat.core.model.CarePlan
+import karvat.core.model.PoseFrame
 import karvat.core.model.Posture
 import karvat.core.model.PostureObservation
 import karvat.core.posture.CameraConfig
@@ -178,19 +180,28 @@ class MonitorViewModel(
     private val _benchmarkState = MutableStateFlow(BenchmarkState())
     val benchmarkState: StateFlow<BenchmarkState> = _benchmarkState.asStateFlow()
 
+    private val _cameraConfig = MutableStateFlow(CameraConfig())
+    val cameraConfig: StateFlow<CameraConfig> = _cameraConfig.asStateFlow()
+
     val isCameraActive: StateFlow<Boolean> = cameraSource.isActive
     val cameraError: StateFlow<String?> = cameraSource.cameraError
     val cameraPermissionMissing: StateFlow<Boolean> = cameraSource.permissionMissing
     val activeBackend: StateFlow<String> = cameraSource.activeBackend
     val requestedBackend: StateFlow<String> = cameraSource.requestedBackend
     val lastGpuError: StateFlow<String?> = cameraSource.lastGpuError
+    val previewFrameSize: StateFlow<Pair<Int, Int>> = cameraSource.previewFrameSize
+    val latestFrame: StateFlow<PoseFrame?> = cameraSource.latestFrame
+    val latestPickedPoseIndex: StateFlow<Int?> = cameraSource.latestPickedPoseIndex
     val fakeSelectedPosture: StateFlow<Posture> = fakeSource.selectedPosture
     val voiceAvailability: StateFlow<VoiceAvailability> = speaker.availability
     val perfSnapshot: StateFlow<PerfSnapshot> = perfMonitor.snapshot
 
     init {
         viewModelScope.launch {
-            configStore.configFlow.collect { latestCameraConfig = it }
+            configStore.configFlow.collect {
+                latestCameraConfig = it
+                _cameraConfig.value = it
+            }
         }
         viewModelScope.launch {
             repository.observeLatestResetTurn().collect { _lastTurnFromDb.value = it }
@@ -259,6 +270,11 @@ class MonitorViewModel(
 
     fun detachCameraLifecycle() {
         cameraSource.detachLifecycle()
+    }
+
+    /** Shares the active CameraPostureSource binding with Home's live camera card. */
+    fun attachHomePreview(previewView: PreviewView?) {
+        cameraSource.attachPreview(previewView)
     }
 
     fun onCameraPermissionResult(granted: Boolean) {

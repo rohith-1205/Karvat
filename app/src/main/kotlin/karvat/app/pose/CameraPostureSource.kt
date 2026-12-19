@@ -3,6 +3,7 @@ package karvat.app.pose
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import karvat.app.camera.CameraConfigStore
@@ -11,6 +12,7 @@ import karvat.app.camera.CameraFailureType
 import karvat.core.Config
 import karvat.core.care.FailureKind
 import karvat.core.care.FailurePolicy
+import karvat.core.model.PoseFrame
 import karvat.core.model.PostureObservation
 import karvat.core.posture.CameraConfig
 import karvat.core.posture.PostureClassifier
@@ -100,12 +102,20 @@ class CameraPostureSource(
     val requestedBackend: StateFlow<String> = poseEngine.requestedBackendFlow
     val activeBackend: StateFlow<String> = poseEngine.activeBackendFlow
     val lastGpuError: StateFlow<String?> = poseEngine.lastGpuErrorFlow
+    val previewFrameSize: StateFlow<Pair<Int, Int>> = cameraController.previewFrameSize
+
+    private val _latestFrame = MutableStateFlow<PoseFrame?>(null)
+    val latestFrame: StateFlow<PoseFrame?> = _latestFrame.asStateFlow()
+
+    private val _latestPickedPoseIndex = MutableStateFlow<Int?>(null)
+    val latestPickedPoseIndex: StateFlow<Int?> = _latestPickedPoseIndex.asStateFlow()
 
     @Volatile
     private var latestConfig: CameraConfig = CameraConfig()
     private var configJob: Job? = null
     private var retryJob: Job? = null
     private var lifecycleOwner: LifecycleOwner? = null
+    private var attachedPreviewView: PreviewView? = null
     private var started = false
     private var demoMode = initialDemoMode
     private var thermalMultiplier = 1
@@ -187,12 +197,34 @@ class CameraPostureSource(
         }
     }
 
+    /**
+     * Attaches or clears the live Home [PreviewView] on this SAME CameraX binding so there is
+     * never a second camera user or "Camera busy" error. Passing null hides the preview while
+     * keeping pose analysis and monitoring running uninterrupted.
+     */
+    fun attachPreview(previewView: PreviewView?) {
+        if (attachedPreviewView === previewView) return
+        attachedPreviewView = previewView
+        val owner = lifecycleOwner ?: return
+        if (started && !thermalPaused && _isActive.value && hasCameraPermission()) {
+            cameraController.bind(
+                lifecycleOwner = owner,
+                previewView = previewView,
+                onFailure = { failureType, _ ->
+                    handleCameraFailure(failureType, owner)
+                },
+                onError = { _ -> }
+            )
+        }
+    }
+
     /** Detaches the UI [LifecycleOwner] and unbinds CameraX to avoid leaking Activity references. */
     fun detachLifecycle() {
         retryJob?.cancel()
         retryJob = null
         unbindCamera()
         lifecycleOwner = null
+        attachedPreviewView = null
     }
 
     override fun start() {
@@ -250,8 +282,10 @@ class CameraPostureSource(
         poseEngine.start { frame ->
             _backend.value = frame.backend
             val effectiveConfig = latestConfig.copy(reportLeftRight = policyReportLeftRight)
-            val observation = pipeline.process(frame, effectiveConfig)
-                .copy(timeMs = clock.now())
+            val evaluation = pipeline.evaluate(frame, effectiveConfig)
+            _latestFrame.value = frame
+            _latestPickedPoseIndex.value = evaluation.pickedPoseIndex
+            val observation = evaluation.observation.copy(timeMs = clock.now())
             _observations.tryEmit(observation)
         }
 
@@ -269,7 +303,7 @@ class CameraPostureSource(
 
         cameraController.bind(
             lifecycleOwner = owner,
-            previewView = null,
+            previewView = attachedPreviewView,
             onFailure = { failureType, _ ->
                 handleCameraFailure(failureType, owner)
             },

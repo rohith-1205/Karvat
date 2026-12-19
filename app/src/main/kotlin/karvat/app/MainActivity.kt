@@ -63,10 +63,10 @@ private enum class AppSubScreen {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val deepTealArgb = AndroidColor.rgb(0x0F, 0x2A, 0x2E)
+        val bgArgb = AndroidColor.rgb(0x07, 0x0B, 0x14)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(deepTealArgb),
-            navigationBarStyle = SystemBarStyle.dark(deepTealArgb)
+            statusBarStyle = SystemBarStyle.dark(bgArgb),
+            navigationBarStyle = SystemBarStyle.dark(bgArgb)
         )
         setContent {
             KarvatTheme {

@@ -77,10 +77,12 @@ class MediaPipePoseEngine(
                     landmarker = createLandmarker(Delegate.GPU)
                     backend = BACKEND_GPU
                     _activeBackend.value = BACKEND_GPU
+                    _lastGpuError.value = null
+                    Log.i(TAG, "GPU PoseLandmarker created; waiting for first inference result.")
                     return
                 } catch (t: Throwable) {
-                    val reason = "GPU not available on this phone: ${t.message ?: t.javaClass.simpleName}"
-                    Log.w(TAG, reason, t)
+                    val reason = formatGpuFailureReason("GPU creation failed", t)
+                    Log.e(TAG, "$reason\n${Log.getStackTraceString(t)}", t)
                     gpuEnabled = false
                     _lastGpuError.value = reason
                     onGpuFallback?.invoke(reason)
@@ -130,8 +132,8 @@ class MediaPipePoseEngine(
             } catch (t: Throwable) {
                 startTimesMs.remove(timeMs)
                 if (backend == BACKEND_GPU) {
-                    val reason = "GPU not available on this phone: ${t.message ?: t.javaClass.simpleName}"
-                    Log.w(TAG, "$reason (runtime detectAsync)", t)
+                    val reason = formatGpuFailureReason("GPU inference failed", t)
+                    Log.e(TAG, "$reason\n${Log.getStackTraceString(t)}", t)
                     fallbackToCpuLocked(reason)
                 } else {
                     Log.e(TAG, "Pose detectAsync failed on CPU.", t)
@@ -204,9 +206,9 @@ class MediaPipePoseEngine(
             .setMinTrackingConfidence(MIN_CONFIDENCE)
             .setResultListener { result, _ -> handleResult(result) }
             .setErrorListener { error ->
-                Log.e(TAG, "MediaPipe PoseLandmarker error on $backend", error)
+                Log.e(TAG, "MediaPipe PoseLandmarker error on $backend\n${Log.getStackTraceString(error)}", error)
                 if (backend == BACKEND_GPU) {
-                    val reason = "GPU not available on this phone: ${error.message ?: error.javaClass.simpleName}"
+                    val reason = formatGpuFailureReason("GPU runtime error", error)
                     fallbackToCpuRuntime(reason)
                 } else {
                     val msg = "Pose engine could not start: ${error.message ?: error.javaClass.simpleName}"
@@ -233,7 +235,18 @@ class MediaPipePoseEngine(
                 Landmark(
                     x = lm.x(),
                     y = lm.y(),
-                    visibility = lm.visibility().orElse(0f)
+                    visibility = lm.visibility().orElse(0f),
+                    z = lm.z()
+                )
+            }
+        }
+        val worldPoses = result.worldLandmarks().map { poseLandmarks ->
+            poseLandmarks.map { lm ->
+                Landmark(
+                    x = lm.x(),
+                    y = lm.y(),
+                    visibility = lm.visibility().orElse(0f),
+                    z = lm.z()
                 )
             }
         }
@@ -243,9 +256,17 @@ class MediaPipePoseEngine(
                 timeMs = timestampMs,
                 poses = poses,
                 inferenceMs = inferenceMs,
-                backend = backend
+                backend = backend,
+                worldPoses = worldPoses
             )
         )
+    }
+
+    /** Builds a plain-text GPU failure reason including root cause so Settings/Debug show exact diagnostics. */
+    private fun formatGpuFailureReason(stage: String, error: Throwable): String {
+        val root = generateSequence(error) { it.cause }.last()
+        val detail = root.message?.takeIf { it.isNotBlank() } ?: root.javaClass.simpleName
+        return "GPU not available on this phone: $stage — $detail"
     }
 
     /** Prevents unbounded map growth if MediaPipe drops frames over long sessions. */
@@ -263,7 +284,8 @@ class MediaPipePoseEngine(
     companion object {
         private const val TAG = "MediaPipePoseEngine"
         private const val MODEL_ASSET_PATH = "pose_landmarker_lite.task"
-        private const val NUM_POSES = 2
+        // Detect up to 3 people so a standing caregiver never crowds out the patient in PersonPicker.
+        private const val NUM_POSES = 3
         private const val MIN_CONFIDENCE = 0.5f
         private const val STALE_PRUNE_THRESHOLD = 32
         private const val STALE_AGE_MS = 10_000L

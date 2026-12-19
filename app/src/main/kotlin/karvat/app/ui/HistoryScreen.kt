@@ -45,7 +45,14 @@ import karvat.app.data.computeHistorySummary
 import karvat.app.ui.theme.AmberAccent
 import karvat.app.ui.theme.CoralAlert
 import karvat.app.ui.theme.DarkInk
-import karvat.app.ui.theme.DeepTeal
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.style.TextOverflow
+import karvat.app.ui.theme.SurfaceElevated
+import karvat.app.ui.theme.TextPrimary
+import karvat.app.ui.theme.TextSecondary
 import karvat.app.ui.theme.Mint
 import karvat.app.ui.theme.PostureGrey
 import karvat.app.ui.theme.PostureSky
@@ -103,10 +110,14 @@ fun HistoryScreen(
                 ) {
                     Text(
                         text = "Turn history",
+                        modifier = Modifier.weight(1f).padding(end = 10.dp),
                         style = MaterialTheme.typography.displaySmall,
                         color = MaterialTheme.colorScheme.onBackground
                     )
-                    OutlinedButton(onClick = onBack) {
+                    OutlinedButton(
+                        onClick = onBack,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
                         Text("Back")
                     }
                 }
@@ -223,16 +234,23 @@ private fun DayChip(
 ) {
     Button(
         onClick = onClick,
-        modifier = modifier.height(48.dp),
+        modifier = modifier.heightIn(min = 48.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = if (selected) Mint else MaterialTheme.colorScheme.surface,
             contentColor = if (selected) DarkInk else MaterialTheme.colorScheme.onSurface
         )
     ) {
-        Text(label, fontWeight = FontWeight.Bold)
+        Text(
+            text = label,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SummaryCard(
     dayLabel: String,
@@ -249,20 +267,21 @@ private fun SummaryCard(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = dayLabel,
+                    modifier = Modifier.padding(end = 12.dp),
                     style = MaterialTheme.typography.titleMedium,
                     color = Mint,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = "Adherence: $adherenceText",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                     color = AmberAccent,
                     fontWeight = FontWeight.ExtraBold
                 )
@@ -311,19 +330,19 @@ private fun MetricBox(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
-        color = DeepTeal
+        color = SurfaceElevated
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = TextSecondary
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                color = TextPrimary,
                 fontWeight = FontWeight.ExtraBold
             )
         }
@@ -364,7 +383,7 @@ private fun TurnTimelineCard(item: HistoryTimelineItem.TurnRow) {
                 Text(
                     text = transitionText,
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
+                    color = TextPrimary,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -397,18 +416,19 @@ private fun AlertTimelineRow(item: HistoryTimelineItem.AlertRow) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
-        color = DeepTeal,
+        color = SurfaceElevated,
         border = BorderStroke(1.dp, rowColor.copy(alpha = 0.5f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = "${formatClockTime(item.timestampMs)} · Alert Level ${item.level}",
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
                 style = MaterialTheme.typography.bodyLarge,
                 color = rowColor,
                 fontWeight = FontWeight.SemiBold
@@ -416,7 +436,7 @@ private fun AlertTimelineRow(item: HistoryTimelineItem.AlertRow) {
             Text(
                 text = ackText,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = TextSecondary
             )
         }
     }
@@ -427,26 +447,27 @@ private fun StatusTimelineRow(item: HistoryTimelineItem.StatusRow) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
-        color = DeepTeal,
+        color = SurfaceElevated,
         border = BorderStroke(1.dp, PostureGrey.copy(alpha = 0.6f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = item.label,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = TextPrimary,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
                 text = formatClockTime(item.timestampMs),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                color = TextSecondary
             )
         }
     }

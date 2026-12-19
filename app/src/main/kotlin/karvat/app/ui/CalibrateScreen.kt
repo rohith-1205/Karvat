@@ -60,15 +60,21 @@ import karvat.app.ui.theme.Mint
 import karvat.core.Config
 import karvat.core.model.PoseFrame
 import karvat.core.model.Posture
+import android.view.HapticFeedbackConstants
 import karvat.core.posture.BedRoi
+import karvat.core.posture.BedRoiDragMath
+import karvat.core.posture.BedBoxGrab
 import karvat.core.posture.CameraConfig
 import karvat.core.posture.FittedRect
 import karvat.core.posture.FrameMapping
+import karvat.core.posture.NormalizedBox
 import karvat.core.posture.PersonPicker
 import karvat.core.posture.PoseLandmarkIndex
 import karvat.core.posture.PostureConfig
 import karvat.core.posture.PostureEvaluation
 import karvat.core.posture.PosturePipeline
+import karvat.core.posture.TorsoOrientation
+import karvat.core.posture.Vec3
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -78,15 +84,8 @@ import kotlin.math.roundToInt
 private enum class CalibrationStep(val number: Int, val title: String) {
     PLACE_PHONE(1, "Place the phone"),
     MARK_BED(2, "Mark the bed"),
-    SIDE_CHECK(3, "Side check")
-}
-
-private enum class DragTarget {
-    TOP_LEFT,
-    TOP_RIGHT,
-    BOTTOM_LEFT,
-    BOTTOM_RIGHT,
-    INSIDE
+    CAPTURE_BACK(3, "Lie on your BACK"),
+    CHECK_LEFT(4, "Turn onto your LEFT side")
 }
 
 /** Entry point for bedside calibration: handles camera permission before opening the wizard. */
@@ -132,7 +131,14 @@ fun CalibrateScreen(
     var latestFrame by remember { mutableStateOf<PoseFrame?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
+    var isCapturingBack by remember { mutableStateOf(false) }
+    var captureProgress by remember { mutableStateOf(0f) }
+    var captureSamples by remember { mutableStateOf<List<Vec3>>(emptyList()) }
+    var captureStatus by remember { mutableStateOf<String?>(null) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    val latestFrameState by rememberUpdatedState(latestFrame)
+    val draftConfigState by rememberUpdatedState(draftConfig)
 
     if (runningClockDueAtMs != null) {
         LaunchedEffect(runningClockDueAtMs) {
@@ -141,6 +147,36 @@ fun CalibrateScreen(
                 delay(1_000L)
             }
         }
+    }
+
+    // Averages chest normals over ~3 seconds while the patient lies on their back.
+    LaunchedEffect(isCapturingBack) {
+        if (!isCapturingBack) return@LaunchedEffect
+        val collected = mutableListOf<Vec3>()
+        val stepDelayMs = 150L
+        val totalSteps = (PostureConfig.CALIBRATION_CAPTURE_MS / stepDelayMs).toInt().coerceAtLeast(1)
+        captureStatus = "Hold still on your back..."
+        for (tick in 1..totalSteps) {
+            val frame = latestFrameState
+            val worldPose = frame?.let { f ->
+                val pickedIdx = PersonPicker.pickIndex(f.poses, draftConfigState.bedRoi, f.worldPoses)
+                pickedIdx?.let { f.worldPoses.getOrNull(it) }
+            }
+            if (worldPose != null && TorsoOrientation.hasUsableVisibility(worldPose)) {
+                TorsoOrientation.chestNormal(worldPose)?.let { collected.add(it) }
+            }
+            captureSamples = collected.toList()
+            captureProgress = tick.toFloat() / totalSteps.toFloat()
+            delay(stepDelayMs)
+        }
+        val avg = TorsoOrientation.averageNormals(collected)
+        if (avg != null) {
+            draftConfig = draftConfig.copy(supineNormalRef = avg)
+            captureStatus = "Captured (${collected.size} frames)"
+        } else {
+            captureStatus = "Could not see torso — try again or Skip for 2D fallback"
+        }
+        isCapturingBack = false
     }
 
     val poseEngine = remember {
@@ -198,6 +234,8 @@ fun CalibrateScreen(
             extraRotationDegrees = draftConfig.extraRotationDeg,
             frameWidth = previewFrameSize.first,
             frameHeight = previewFrameSize.second,
+            pickedPoseIndex = sideEvaluation?.pickedPoseIndex,
+            patientPosture = sideEvaluation?.observation?.posture ?: Posture.NO_PERSON,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -217,7 +255,8 @@ fun CalibrateScreen(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            CalibrationStep.SIDE_CHECK -> {
+            CalibrationStep.CAPTURE_BACK,
+            CalibrationStep.CHECK_LEFT -> {
                 BedRoiOverlay(
                     bedRoi = draftConfig.bedRoi,
                     extraRotationDegrees = draftConfig.extraRotationDeg,
@@ -257,7 +296,11 @@ fun CalibrateScreen(
                     coreVis = coreVis,
                     sideEvaluation = sideEvaluation,
                     cameraError = cameraError,
-                    extraRotationDeg = draftConfig.extraRotationDeg
+                    extraRotationDeg = draftConfig.extraRotationDeg,
+                    hasSupineRef = draftConfig.supineNormalRef != null,
+                    isCapturingBack = isCapturingBack,
+                    captureProgress = captureProgress,
+                    captureStatus = captureStatus
                 )
             }
 
@@ -265,6 +308,7 @@ fun CalibrateScreen(
                 step = step,
                 draftConfig = draftConfig,
                 isSaving = isSaving,
+                isCapturingBack = isCapturingBack,
                 onRotate = {
                     val nextRotation = (draftConfig.extraRotationDeg + 90) % 360
                     cameraController.setExtraRotationDegrees(nextRotation)
@@ -280,6 +324,22 @@ fun CalibrateScreen(
                         bedRoi = previewRectToBedRoi(resetRect, draftConfig.extraRotationDeg)
                     )
                 },
+                onCaptureBack = {
+                    captureProgress = 0f
+                    captureSamples = emptyList()
+                    isCapturingBack = true
+                },
+                onCheckLeftSide = {
+                    val rollDeg = sideEvaluation?.features?.takeIf { it.hasRoll }?.rollDeg
+                    if (rollDeg != null && kotlin.math.abs(rollDeg) >= 20f) {
+                        draftConfig = draftConfig.copy(sideSign = if (rollDeg >= 0f) 1 else -1)
+                        captureStatus = "Side sign set automatically (${if (draftConfig.sideSign > 0) "+1" else "-1"})"
+                    } else if (rollDeg == null) {
+                        captureStatus = "3D roll unavailable — use Flip side if needed"
+                    } else {
+                        captureStatus = "Roll angle small (${rollDeg.roundToInt()}°) — turn further left"
+                    }
+                },
                 onFlipSide = {
                     draftConfig = draftConfig.copy(sideSign = -draftConfig.sideSign)
                 },
@@ -294,15 +354,26 @@ fun CalibrateScreen(
                             )
                             CalibrationStep.MARK_BED
                         }
-                        CalibrationStep.MARK_BED -> CalibrationStep.SIDE_CHECK
-                        CalibrationStep.SIDE_CHECK -> CalibrationStep.SIDE_CHECK
+                        CalibrationStep.MARK_BED -> {
+                            captureStatus = null
+                            CalibrationStep.CAPTURE_BACK
+                        }
+                        CalibrationStep.CAPTURE_BACK -> {
+                            isCapturingBack = false
+                            captureStatus = null
+                            CalibrationStep.CHECK_LEFT
+                        }
+                        CalibrationStep.CHECK_LEFT -> CalibrationStep.CHECK_LEFT
                     }
                 },
                 onPrevious = {
+                    isCapturingBack = false
+                    captureStatus = null
                     when (step) {
                         CalibrationStep.PLACE_PHONE -> onBack()
                         CalibrationStep.MARK_BED -> step = CalibrationStep.PLACE_PHONE
-                        CalibrationStep.SIDE_CHECK -> step = CalibrationStep.MARK_BED
+                        CalibrationStep.CAPTURE_BACK -> step = CalibrationStep.MARK_BED
+                        CalibrationStep.CHECK_LEFT -> step = CalibrationStep.CAPTURE_BACK
                     }
                 },
                 onSave = {
@@ -326,7 +397,11 @@ private fun CalibrationHeaderCard(
     coreVis: Float,
     sideEvaluation: PostureEvaluation?,
     cameraError: String?,
-    extraRotationDeg: Int
+    extraRotationDeg: Int,
+    hasSupineRef: Boolean,
+    isCapturingBack: Boolean,
+    captureProgress: Float,
+    captureStatus: String?
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -341,10 +416,11 @@ private fun CalibrationHeaderCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Step ${step.number} of 3 · ${step.title}",
+                    text = "Step ${step.number} of 4 · ${step.title}",
                     style = MaterialTheme.typography.titleMedium,
                     color = Mint,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                 )
                 Text(
                     text = "Rot ${extraRotationDeg}°",
@@ -359,12 +435,23 @@ private fun CalibrationHeaderCard(
                 CalibrationStep.PLACE_PHONE -> VisibilityMeterSection(coreVis = coreVis)
                 CalibrationStep.MARK_BED -> {
                     Text(
-                        text = "Drag the 4 mint corners to cover the bed. People outside this box are ignored.",
+                        text = "Drag the 4 mint corners to cover the bed, or drag inside to move it. People outside this box are ignored.",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                CalibrationStep.SIDE_CHECK -> SideCheckHeaderSection(sideEvaluation = sideEvaluation)
+                CalibrationStep.CAPTURE_BACK -> CaptureBackHeaderSection(
+                    hasSupineRef = hasSupineRef,
+                    isCapturingBack = isCapturingBack,
+                    captureProgress = captureProgress,
+                    captureStatus = captureStatus,
+                    sideEvaluation = sideEvaluation
+                )
+                CalibrationStep.CHECK_LEFT -> SideCheckHeaderSection(
+                    sideEvaluation = sideEvaluation,
+                    hasSupineRef = hasSupineRef,
+                    statusNote = captureStatus
+                )
             }
 
             if (cameraError != null) {
@@ -376,6 +463,55 @@ private fun CalibrationHeaderCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun CaptureBackHeaderSection(
+    hasSupineRef: Boolean,
+    isCapturingBack: Boolean,
+    captureProgress: Float,
+    captureStatus: String?,
+    sideEvaluation: PostureEvaluation?
+) {
+    Text(
+        text = "Have the person lie flat on their BACK, then tap Capture to save the 3D supine reference.",
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurface
+    )
+    if (isCapturingBack) {
+        Spacer(modifier = Modifier.height(8.dp))
+        LinearProgressIndicator(
+            progress = { captureProgress.coerceIn(0f, 1f) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(12.dp)
+                .clip(RoundedCornerShape(999.dp)),
+            color = Mint,
+            trackColor = Color.White.copy(alpha = 0.16f)
+        )
+    }
+    if (captureStatus != null) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = captureStatus,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (hasSupineRef) Mint else AmberAccent,
+            fontWeight = FontWeight.Bold
+        )
+    } else if (hasSupineRef) {
+        val roll = sideEvaluation?.features?.takeIf { it.hasRoll }?.rollDeg
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = if (roll != null) {
+                "3D reference saved · live roll: ${roll.roundToInt()}°"
+            } else {
+                "3D reference saved"
+            },
+            style = MaterialTheme.typography.labelLarge,
+            color = Mint,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 
@@ -395,12 +531,14 @@ private fun VisibilityMeterSection(coreVis: Float) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "Visibility (coreVis)",
+            text = "Visibility",
+            modifier = Modifier.weight(0.45f).padding(end = 8.dp),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface
         )
         Text(
             text = "$pct% · $label",
+            modifier = Modifier.weight(0.55f),
             style = MaterialTheme.typography.titleMedium,
             color = meterColor,
             fontWeight = FontWeight.Bold
@@ -425,15 +563,29 @@ private fun VisibilityMeterSection(coreVis: Float) {
 }
 
 @Composable
-private fun SideCheckHeaderSection(sideEvaluation: PostureEvaluation?) {
+private fun SideCheckHeaderSection(
+    sideEvaluation: PostureEvaluation?,
+    hasSupineRef: Boolean,
+    statusNote: String?
+) {
     val observation = sideEvaluation?.observation
+    val features = sideEvaluation?.features
     val rawGuess = observation?.suggestedSide ?: observation?.posture ?: Posture.NO_PERSON
     val badgeColor = postureColor(rawGuess)
     val confPct = ((observation?.confidence ?: 0f) * 100f).roundToInt()
+    val rollText = if (features != null && features.hasRoll) {
+        "${features.rollDeg.roundToInt()}°"
+    } else {
+        "2D fallback"
+    }
 
     Text(
-        text = "Lie on your LEFT side",
-        style = MaterialTheme.typography.headlineSmall,
+        text = if (hasSupineRef) {
+            "Turn onto your LEFT side, then tap Check to set side sign"
+        } else {
+            "Lie on your LEFT side (2D mode — no 3D reference saved)"
+        },
+        style = MaterialTheme.typography.titleMedium,
         color = Color.White,
         fontWeight = FontWeight.Bold
     )
@@ -451,10 +603,11 @@ private fun SideCheckHeaderSection(sideEvaluation: PostureEvaluation?) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Raw side guess: ${rawGuess.name}",
+                text = "${rawGuess.name} · roll $rollText",
                 style = MaterialTheme.typography.titleMedium,
                 color = badgeColor,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f).padding(end = 8.dp)
             )
             Text(
                 text = if (observation != null) "$confPct% (${observation.quality.name})" else "--",
@@ -463,6 +616,15 @@ private fun SideCheckHeaderSection(sideEvaluation: PostureEvaluation?) {
             )
         }
     }
+    if (statusNote != null) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = statusNote,
+            style = MaterialTheme.typography.labelLarge,
+            color = Mint,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
 }
 
 @Composable
@@ -470,8 +632,11 @@ private fun CalibrationControls(
     step: CalibrationStep,
     draftConfig: CameraConfig,
     isSaving: Boolean,
+    isCapturingBack: Boolean,
     onRotate: () -> Unit,
     onResetBed: () -> Unit,
+    onCaptureBack: () -> Unit,
+    onCheckLeftSide: () -> Unit,
     onFlipSide: () -> Unit,
     onToggleReportLeftRight: (Boolean) -> Unit,
     onNext: () -> Unit,
@@ -507,7 +672,26 @@ private fun CalibrationControls(
                     Text("Reset rectangle", color = Color.White)
                 }
             }
-            CalibrationStep.SIDE_CHECK -> {
+            CalibrationStep.CAPTURE_BACK -> {
+                Button(
+                    onClick = onCaptureBack,
+                    enabled = !isCapturingBack,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AmberAccent,
+                        contentColor = DarkInk
+                    )
+                ) {
+                    Text(
+                        text = if (isCapturingBack) "Capturing (3 s)..." else "Capture back (3 s)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            CalibrationStep.CHECK_LEFT -> {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -524,7 +708,8 @@ private fun CalibrationControls(
                         Text(
                             text = "Report Left / Right side",
                             style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
                         )
                         Switch(
                             checked = draftConfig.reportLeftRight,
@@ -532,21 +717,39 @@ private fun CalibrationControls(
                         )
                     }
                 }
-                Button(
-                    onClick = onFlipSide,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AmberAccent,
-                        contentColor = DarkInk
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val signLabel = if (draftConfig.sideSign > 0) "+1" else "-1"
-                    Text(
-                        text = "Flip side (sideSign: $signLabel)",
-                        style = MaterialTheme.typography.titleMedium
-                    )
+                    Button(
+                        onClick = onCheckLeftSide,
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .height(54.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AmberAccent,
+                            contentColor = DarkInk
+                        )
+                    ) {
+                        Text(
+                            text = "Check left side",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onFlipSide,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(54.dp)
+                    ) {
+                        val signLabel = if (draftConfig.sideSign > 0) "+1" else "-1"
+                        Text(
+                            text = "Flip ($signLabel)",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
@@ -566,7 +769,7 @@ private fun CalibrationControls(
                     color = Color.White
                 )
             }
-            if (step == CalibrationStep.SIDE_CHECK) {
+            if (step == CalibrationStep.CHECK_LEFT) {
                 Button(
                     onClick = onSave,
                     enabled = !isSaving,
@@ -595,7 +798,11 @@ private fun CalibrationControls(
                     )
                 ) {
                     Text(
-                        text = "Next",
+                        text = if (step == CalibrationStep.CAPTURE_BACK && draftConfig.supineNormalRef == null) {
+                            "Skip"
+                        } else {
+                            "Next"
+                        },
                         style = MaterialTheme.typography.titleMedium
                     )
                 }
@@ -616,10 +823,14 @@ private fun BedRoiEditorOverlay(
     val currentFrameW by rememberUpdatedState(frameWidth)
     val currentFrameH by rememberUpdatedState(frameHeight)
     val currentOnRectChange by rememberUpdatedState(onRectChange)
-    val touchRadiusPx = with(LocalDensity.current) { 44.dp.toPx() }
-    val handleRadiusPx = with(LocalDensity.current) { 14.dp.toPx() }
+    val view = LocalView.current
+    val density = LocalDensity.current
+    // 40 dp hit-test radius around each 16 dp visible dot (48+ dp effective touch target).
+    val touchRadiusPx = with(density) { 40.dp.toPx() }
+    val handleRadiusPx = with(density) { 8.dp.toPx() }
+    val touchRingRadiusPx = with(density) { 24.dp.toPx() }
 
-    var activeTarget by remember { mutableStateOf<DragTarget?>(null) }
+    var activeGrab by remember { mutableStateOf<BedBoxGrab?>(null) }
 
     Canvas(
         modifier = modifier.pointerInput(Unit) {
@@ -631,17 +842,33 @@ private fun BedRoiEditorOverlay(
                         currentFrameW,
                         currentFrameH
                     )
-                    activeTarget = findDragTarget(
-                        offset = startOffset,
-                        rect = currentRect,
+                    val box = NormalizedBox(
+                        left = currentRect.left,
+                        top = currentRect.top,
+                        right = currentRect.right,
+                        bottom = currentRect.bottom
+                    )
+                    val grab = BedRoiDragMath.beginGrab(
+                        box = box,
+                        pointerX = startOffset.x,
+                        pointerY = startOffset.y,
                         fitted = fitted,
                         touchRadiusPx = touchRadiusPx
                     )
+                    activeGrab = grab
+                    if (grab != null) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
                 },
-                onDragEnd = { activeTarget = null },
-                onDragCancel = { activeTarget = null },
-                onDrag = { change, dragAmount ->
-                    val target = activeTarget ?: return@detectDragGestures
+                onDragEnd = {
+                    if (activeGrab != null) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    activeGrab = null
+                },
+                onDragCancel = { activeGrab = null },
+                onDrag = { change, _ ->
+                    val grab = activeGrab ?: return@detectDragGestures
                     change.consume()
                     val fitted = FrameMapping.fittedImageRect(
                         size.width.toFloat(),
@@ -649,14 +876,19 @@ private fun BedRoiEditorOverlay(
                         currentFrameW,
                         currentFrameH
                     )
-                    val w = fitted.width.coerceAtLeast(1f)
-                    val h = fitted.height.coerceAtLeast(1f)
+                    val updated = BedRoiDragMath.updateDrag(
+                        grab = grab,
+                        pointerX = change.position.x,
+                        pointerY = change.position.y,
+                        fitted = fitted,
+                        minSize = PostureConfig.MIN_BED_ROI_SIZE
+                    )
                     currentOnRectChange(
-                        applyRectDrag(
-                            rect = currentRect,
-                            target = target,
-                            dx = dragAmount.x / w,
-                            dy = dragAmount.y / h
+                        NormalizedRect(
+                            left = updated.left,
+                            top = updated.top,
+                            right = updated.right,
+                            bottom = updated.bottom
                         )
                     )
                 }
@@ -688,6 +920,12 @@ private fun BedRoiEditorOverlay(
             Offset(rightPx, bottomPx)
         )
         corners.forEach { corner ->
+            // Subtle 48 dp halo indicates the generous touch target around each 16 dp dot.
+            drawCircle(
+                color = Mint.copy(alpha = 0.18f),
+                radius = touchRingRadiusPx,
+                center = corner
+            )
             drawCircle(
                 color = DarkInk,
                 radius = handleRadiusPx + 3f,
@@ -722,69 +960,4 @@ private fun formatDurationMmSs(durationMs: Long): String {
     val minutes = totalSeconds / 60L
     val seconds = totalSeconds % 60L
     return String.format(Locale.US, "%02d:%02d", minutes, seconds)
-}
-
-private fun findDragTarget(
-    offset: Offset,
-    rect: NormalizedRect,
-    fitted: FittedRect,
-    touchRadiusPx: Float
-): DragTarget? {
-    val leftPx = fitted.left + rect.left * fitted.width
-    val topPx = fitted.top + rect.top * fitted.height
-    val rightPx = fitted.left + rect.right * fitted.width
-    val bottomPx = fitted.top + rect.bottom * fitted.height
-    val corners = listOf(
-        DragTarget.TOP_LEFT to Offset(leftPx, topPx),
-        DragTarget.TOP_RIGHT to Offset(rightPx, topPx),
-        DragTarget.BOTTOM_LEFT to Offset(leftPx, bottomPx),
-        DragTarget.BOTTOM_RIGHT to Offset(rightPx, bottomPx)
-    )
-    val nearest = corners.minByOrNull { (_, pos) ->
-        hypot(offset.x - pos.x, offset.y - pos.y)
-    }
-    if (nearest != null && hypot(offset.x - nearest.second.x, offset.y - nearest.second.y) <= touchRadiusPx) {
-        return nearest.first
-    }
-    val inside = offset.x in leftPx..rightPx && offset.y in topPx..bottomPx
-    return if (inside) DragTarget.INSIDE else null
-}
-
-private fun applyRectDrag(
-    rect: NormalizedRect,
-    target: DragTarget,
-    dx: Float,
-    dy: Float
-): NormalizedRect {
-    val minSpan = 0.15f
-    return when (target) {
-        DragTarget.TOP_LEFT -> rect.copy(
-            left = (rect.left + dx).coerceIn(0f, rect.right - minSpan),
-            top = (rect.top + dy).coerceIn(0f, rect.bottom - minSpan)
-        )
-        DragTarget.TOP_RIGHT -> rect.copy(
-            right = (rect.right + dx).coerceIn(rect.left + minSpan, 1f),
-            top = (rect.top + dy).coerceIn(0f, rect.bottom - minSpan)
-        )
-        DragTarget.BOTTOM_LEFT -> rect.copy(
-            left = (rect.left + dx).coerceIn(0f, rect.right - minSpan),
-            bottom = (rect.bottom + dy).coerceIn(rect.top + minSpan, 1f)
-        )
-        DragTarget.BOTTOM_RIGHT -> rect.copy(
-            right = (rect.right + dx).coerceIn(rect.left + minSpan, 1f),
-            bottom = (rect.bottom + dy).coerceIn(rect.top + minSpan, 1f)
-        )
-        DragTarget.INSIDE -> {
-            val w = rect.right - rect.left
-            val h = rect.bottom - rect.top
-            val newLeft = (rect.left + dx).coerceIn(0f, 1f - w)
-            val newTop = (rect.top + dy).coerceIn(0f, 1f - h)
-            NormalizedRect(
-                left = newLeft,
-                top = newTop,
-                right = newLeft + w,
-                bottom = newTop + h
-            )
-        }
-    }
 }
