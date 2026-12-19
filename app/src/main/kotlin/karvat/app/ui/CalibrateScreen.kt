@@ -353,8 +353,9 @@ fun CalibrateScreen(
                 onCheckLeftSide = {
                     val nowMono = latestFrame?.timeMs ?: 0L
                     val result = leftSideCheck.evaluate(nowMono)
-                    if (result.accepted && result.suggestedSideSign != null) {
-                        draftConfig = draftConfig.copy(sideSign = result.suggestedSideSign)
+                    val suggestedSign = result.suggestedSideSign
+                    if (result.accepted && suggestedSign != null) {
+                        draftConfig = draftConfig.copy(sideSign = suggestedSign)
                         posturePipeline.onCalibrationChanged()
                         onCalibrationChanged()
                     }
