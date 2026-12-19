@@ -6,7 +6,9 @@ import sys
 from pathlib import Path
 import pandas as pd
 
-FEATURE_COLS = [f"f{i}" for i in range(1, 13)]
+FEATURE_COLS_12 = [f"f{i}" for i in range(1, 13)]
+APPENDED_FEATURE_COLS = ["f13", "f14", "f15"]
+FEATURE_COLS = [*FEATURE_COLS_12, *APPENDED_FEATURE_COLS]
 
 LEGACY_COLUMNS = [
     "session_id",
@@ -17,7 +19,7 @@ LEGACY_COLUMNS = [
     "cover",
     "placement",
     "timestamp_ms",
-    *FEATURE_COLS,
+    *FEATURE_COLS_12,
     "torso_len",
     "quality",
     "rule_posture",
@@ -28,10 +30,15 @@ LEGACY_COLUMNS = [
     "picked_in_roi",
 ]
 
-EXPECTED_COLUMNS = [
+COLUMNS_30 = [
     *LEGACY_COLUMNS,
     "side_sign",
     "extra_rotation_deg",
+]
+
+EXPECTED_COLUMNS = [
+    *COLUMNS_30,
+    *APPENDED_FEATURE_COLS,
 ]
 
 VALID_SIDE_SIGNS = {1, -1}
@@ -56,7 +63,7 @@ def load_dataset(folder: Path, legacy_side_sign: int | None = None) -> pd.DataFr
     for csv_path in csv_files:
         df = pd.read_csv(csv_path, keep_default_na=True)
         cols = list(df.columns)
-        if cols == EXPECTED_COLUMNS:
+        if cols == EXPECTED_COLUMNS or cols == COLUMNS_30:
             side_vals = pd.to_numeric(df["side_sign"], errors="coerce")
             rot_vals = pd.to_numeric(df["extra_rotation_deg"], errors="coerce")
             if side_vals.isna().any() or not set(side_vals.astype(int).unique()).issubset(VALID_SIDE_SIGNS):
@@ -66,6 +73,9 @@ def load_dataset(folder: Path, legacy_side_sign: int | None = None) -> pd.DataFr
             df["side_sign"] = side_vals.astype(int)
             df["extra_rotation_deg"] = rot_vals.astype(int)
             df["camera_setup_legacy"] = False
+            if cols == COLUMNS_30:
+                for appended_col in APPENDED_FEATURE_COLS:
+                    df[appended_col] = pd.NA
         elif cols == LEGACY_COLUMNS:
             if legacy_side_sign is None:
                 raise ValueError(
@@ -81,6 +91,8 @@ def load_dataset(folder: Path, legacy_side_sign: int | None = None) -> pd.DataFr
             df["side_sign"] = int(legacy_side_sign)
             df["extra_rotation_deg"] = pd.NA
             df["camera_setup_legacy"] = True
+            for appended_col in APPENDED_FEATURE_COLS:
+                df[appended_col] = pd.NA
         else:
             raise ValueError(
                 f"Header mismatch in {csv_path.name}.\n"
@@ -98,7 +110,7 @@ def load_dataset(folder: Path, legacy_side_sign: int | None = None) -> pd.DataFr
 def build_summary(df: pd.DataFrame) -> pd.DataFrame:
     """Aggregate row counts and quality stats by subject x label x light x cover."""
     work = df.copy()
-    work["missing_features"] = work[FEATURE_COLS].isna().any(axis=1)
+    work["missing_features"] = work[FEATURE_COLS_12].isna().any(axis=1)
     work["quality_not_ok"] = work["quality"] != "OK"
 
     summary = (
@@ -120,7 +132,7 @@ def print_report(df: pd.DataFrame, summary: pd.DataFrame) -> None:
     print("\n=== Rows per subject x label x light x cover ===")
     print(summary.to_string(index=False))
 
-    missing_pct = 100.0 * df[FEATURE_COLS].isna().any(axis=1).mean()
+    missing_pct = 100.0 * df[FEATURE_COLS_12].isna().any(axis=1).mean()
     print(f"\nOverall rows with missing features: {missing_pct:.1f}%")
 
     print("\n=== Quality != OK percentage by cover type ===")

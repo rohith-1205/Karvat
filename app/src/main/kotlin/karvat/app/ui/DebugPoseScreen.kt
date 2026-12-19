@@ -188,6 +188,8 @@ fun DebugPoseScreen(
             extraRotationDegrees = savedConfig.extraRotationDeg,
             frameWidth = previewFrameSize.first,
             frameHeight = previewFrameSize.second,
+            pickedPoseIndex = ruleEvaluation?.pickedPoseIndex,
+            patientPosture = ruleEvaluation?.observation?.posture ?: Posture.NO_PERSON,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -283,7 +285,7 @@ private fun LivePostureCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 ClassifierOutputBadge(
-                    title = "Rules v0",
+                    title = if (savedConfig.supineNormalRef != null) "Rules v1 (3D)" else "Rules v0 (2D)",
                     posture = posture,
                     confidencePct = confidencePct,
                     quality = quality,
@@ -427,14 +429,16 @@ private fun CollapsibleFeaturePanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (expanded) "Features (12) ▴" else "Features (12) ▾",
+                    text = if (expanded) "Features (15) ▴" else "Features (15) ▾",
                     style = MaterialTheme.typography.labelLarge,
                     color = Mint,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = features?.let { "f1=${"%.2f".format(it.shoulderWidth)} · torso=${"%.2f".format(it.torsoLen)}" }
-                        ?: "No person features",
+                    text = features?.let {
+                        val rollPart = if (it.hasRoll) "roll=${it.rollDeg.roundToInt()}° · " else ""
+                        "${rollPart}f15=${"%.2f".format(it.perpShoulderWidth)} · torso=${"%.2f".format(it.torsoLen)}"
+                    } ?: "No person features",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontFamily = FontFamily.Monospace
@@ -443,7 +447,7 @@ private fun CollapsibleFeaturePanel(
 
             AnimatedVisibility(visible = expanded) {
                 Column(modifier = Modifier.padding(top = 8.dp)) {
-                    val values = features?.toArray()
+                    val values = features?.toArray15()
                     val pairs = FEATURE_LABELS.mapIndexed { index, name ->
                         val formatted = values?.let { "%.3f".format(it[index]) } ?: "--"
                         "f${index + 1} $name" to formatted
@@ -557,5 +561,8 @@ private val FEATURE_LABELS = listOf(
     "hipOrd",
     "coreVis",
     "faceVis",
-    "angle°"
+    "angle°",
+    "roll°",
+    "|roll°|",
+    "perpSh"
 )

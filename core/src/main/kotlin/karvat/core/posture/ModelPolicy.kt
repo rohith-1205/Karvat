@@ -14,7 +14,8 @@ data class LrModelMeta(
     val comparison: String = "",
     val synthetic: Boolean = false,
     val modelVersion: String = "",
-    val isValid: Boolean = true
+    val isValid: Boolean = true,
+    val featureNames: List<String> = emptyList()
 )
 
 /** Policy verdict determining whether LR v1 may run and whether left/right may be reported. */
@@ -52,6 +53,13 @@ object ModelPolicy {
                 allowLr = false,
                 reportLeftRight = false,
                 reason = "Synthetic model refused"
+            )
+        }
+        if (meta.featureNames.isNotEmpty() && meta.featureNames !in LrModel.SUPPORTED_FEATURE_SETS) {
+            return ModelDecision(
+                allowLr = false,
+                reportLeftRight = false,
+                reason = "Model features don't match app"
             )
         }
         if (meta.method != REQUIRED_METHOD) {

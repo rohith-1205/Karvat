@@ -47,10 +47,12 @@ import karvat.app.ui.theme.DarkInk
 import karvat.app.ui.theme.DeepTeal
 import karvat.app.ui.theme.Mint
 import karvat.app.ui.theme.PostureGrey
-import karvat.app.ui.theme.PosturePink
-import karvat.app.ui.theme.PostureSky
-import karvat.app.ui.theme.PostureTeal
-import karvat.app.ui.theme.PostureViolet
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.style.TextOverflow
+import karvat.app.ui.theme.SurfaceElevated
+import karvat.app.ui.theme.TextPrimary
+import karvat.app.ui.theme.TextSecondary
 import karvat.core.care.ThermalLevel
 import karvat.core.model.Posture
 import kotlinx.coroutines.delay
@@ -100,10 +102,14 @@ fun StatsScreen(
             ) {
                 Text(
                     text = "Stats",
+                    modifier = Modifier.weight(1f).padding(end = 10.dp),
                     style = MaterialTheme.typography.displaySmall,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                OutlinedButton(onClick = onBack) {
+                OutlinedButton(
+                    onClick = onBack,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text("Back")
                 }
             }
@@ -325,30 +331,26 @@ private fun Last10MinPostureCard(
             Posture.entries.forEach { posture ->
                 val count = counts[posture] ?: 0
                 val fraction = (count.toFloat() / maxCount.toFloat()).coerceIn(0f, 1f)
-                val barColor = when (posture) {
-                    Posture.SUPINE -> PostureTeal
-                    Posture.LEFT_SIDE -> PostureSky
-                    Posture.RIGHT_SIDE -> PostureViolet
-                    Posture.SIDE -> PosturePink
-                    Posture.UNCLEAR -> AmberAccent
-                    Posture.NO_PERSON -> PostureGrey
-                }
+                // Reuse the canonical postureColor mapping so Stats matches Home and Pose Debug.
+                val barColor = postureColor(posture)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = posture.name,
-                        modifier = Modifier.weight(0.38f),
+                        text = postureDisplayLabel(posture),
+                        modifier = Modifier.weight(0.30f),
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Box(
                         modifier = Modifier
-                            .weight(0.48f)
+                            .weight(0.54f)
                             .height(14.dp)
-                            .background(DeepTeal, RoundedCornerShape(7.dp))
+                            .background(SurfaceElevated, RoundedCornerShape(7.dp))
                     ) {
                         if (count > 0) {
                             Box(
@@ -361,10 +363,10 @@ private fun Last10MinPostureCard(
                     }
                     Text(
                         text = "$count",
-                        modifier = Modifier.weight(0.14f),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
-                        fontFamily = FontFamily.Monospace
+                        modifier = Modifier.weight(0.16f),
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        color = TextPrimary,
+                        maxLines = 1
                     )
                 }
             }
@@ -436,25 +438,25 @@ private fun BenchmarkCard(
             if (state.rows.isNotEmpty()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    color = DeepTeal
+                    shape = RoundedCornerShape(12.dp),
+                    color = SurfaceElevated
                 ) {
                     Column(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(modifier = Modifier.fillMaxWidth()) {
-                            Text("Backend", Modifier.weight(1f), color = Mint, fontWeight = FontWeight.Bold)
-                            Text("p50", Modifier.weight(1f), color = Mint, fontWeight = FontWeight.Bold)
-                            Text("p95", Modifier.weight(1f), color = Mint, fontWeight = FontWeight.Bold)
-                            Text("Samples", Modifier.weight(1f), color = Mint, fontWeight = FontWeight.Bold)
+                            Text("Backend", Modifier.weight(1f), color = Mint, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                            Text("p50", Modifier.weight(1f), color = Mint, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                            Text("p95", Modifier.weight(1f), color = Mint, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                            Text("N", Modifier.weight(0.7f), color = Mint, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                         }
                         state.rows.forEach { row ->
                             Row(modifier = Modifier.fillMaxWidth()) {
-                                Text(row.backend, Modifier.weight(1f), color = Color.White)
-                                Text("${row.p50Ms} ms", Modifier.weight(1f), color = Color.White)
-                                Text("${row.p95Ms} ms", Modifier.weight(1f), color = Color.White)
-                                Text("${row.samples}", Modifier.weight(1f), color = Color.White)
+                                Text(row.backend, Modifier.weight(1f), color = TextPrimary, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                                Text("${row.p50Ms}ms", Modifier.weight(1f), color = TextPrimary, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1)
+                                Text("${row.p95Ms}ms", Modifier.weight(1f), color = TextPrimary, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1)
+                                Text("${row.samples}", Modifier.weight(0.7f), color = TextPrimary, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1)
                             }
                         }
                     }
@@ -474,21 +476,23 @@ private fun BigStatTile(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),
-        color = DeepTeal
+        color = SurfaceElevated
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = TextSecondary,
+                maxLines = 2
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = value,
-                fontSize = 24.sp,
-                lineHeight = 28.sp,
+                style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
                 color = accent,
-                fontWeight = FontWeight.ExtraBold
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

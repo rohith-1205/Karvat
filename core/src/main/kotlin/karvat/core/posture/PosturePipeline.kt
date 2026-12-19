@@ -10,7 +10,9 @@ import karvat.core.model.Quality
 data class PostureEvaluation(
     val observation: PostureObservation,
     val features: Features?,
-    val pickedPose: List<Landmark>?
+    val pickedPose: List<Landmark>?,
+    /** Index of [pickedPose] inside `PoseFrame.poses`, or null when no patient passed gating. */
+    val pickedPoseIndex: Int? = null
 )
 
 /**
@@ -20,6 +22,13 @@ data class PostureEvaluation(
 class PosturePipeline(
     private val classifier: PostureClassifier = RuleClassifier()
 ) {
+    @Volatile
+    private var lastPatientHipMid: Point2D? = null
+
+    /** Clears patient tracking continuity (e.g. when recalibrating or switching sessions). */
+    fun resetTracking() {
+        lastPatientHipMid = null
+    }
 
     /** Produces a single deterministic [PostureObservation] from [frame] using [config]. */
     fun process(frame: PoseFrame, config: CameraConfig): PostureObservation =
@@ -27,16 +36,29 @@ class PosturePipeline(
 
     /** Runs the full pipeline and returns both the [PostureObservation] and extracted [Features]. */
     fun evaluate(frame: PoseFrame, config: CameraConfig): PostureEvaluation {
-        val picked = PersonPicker.pick(frame.poses, config.bedRoi)
-        if (picked == null) {
+        val pickedIndex = PersonPicker.pickIndex(
+            poses = frame.poses,
+            bedRoi = config.bedRoi,
+            worldPoses = frame.worldPoses,
+            lastPatientHipMid = lastPatientHipMid
+        )
+        if (pickedIndex == null) {
             return PostureEvaluation(
                 observation = observation(frame, Posture.NO_PERSON, 0f, Quality.NO_PERSON),
                 features = null,
-                pickedPose = null
+                pickedPose = null,
+                pickedPoseIndex = null
             )
         }
+        val picked = frame.poses[pickedIndex]
+        lastPatientHipMid = PersonPicker.hipMidpoint(picked)
+        val worldPose = frame.worldPoses.getOrNull(pickedIndex)
 
-        val features = FeatureExtractor.extract(picked)
+        val features = FeatureExtractor.extract(
+            pose = picked,
+            worldPose = worldPose,
+            supineNormalRef = config.supineNormalRef
+        )
         if (features == null) {
             // Zero-length torso cannot produce normalized features; distinguish low visibility vs too small.
             val coreVis = PersonPicker.meanCoreVisibility(picked)
@@ -48,7 +70,8 @@ class PosturePipeline(
             return PostureEvaluation(
                 observation = observation(frame, Posture.UNCLEAR, 0f, quality),
                 features = null,
-                pickedPose = picked
+                pickedPose = picked,
+                pickedPoseIndex = pickedIndex
             )
         }
 
@@ -57,7 +80,8 @@ class PosturePipeline(
             return PostureEvaluation(
                 observation = observation(frame, Posture.UNCLEAR, 0f, preQuality),
                 features = features,
-                pickedPose = picked
+                pickedPose = picked,
+                pickedPoseIndex = pickedIndex
             )
         }
 
@@ -72,7 +96,8 @@ class PosturePipeline(
         return PostureEvaluation(
             observation = observation(frame, finalPosture, classification.confidence, postQuality, suggestedSide),
             features = features,
-            pickedPose = picked
+            pickedPose = picked,
+            pickedPoseIndex = pickedIndex
         )
     }
 

@@ -20,7 +20,7 @@ ML_DIR = Path(__file__).resolve().parent
 if str(ML_DIR) not in sys.path:
     sys.path.insert(0, str(ML_DIR))
 
-from check_dataset import FEATURE_COLS, load_dataset, build_summary, print_report
+from check_dataset import APPENDED_FEATURE_COLS, FEATURE_COLS, FEATURE_COLS_12, load_dataset, build_summary, print_report
 
 CLASSES = ["SUPINE", "LEFT_SIDE", "RIGHT_SIDE"]
 RAW_TO_CANONICAL = {
@@ -149,9 +149,13 @@ def balanced_accuracy_binary(y_true: list[str], y_pred: list[str], pos: str, neg
     return 0.5 * (tpr + tnr)
 
 
-def run_loso_cv(df_train: pd.DataFrame, c_value: float) -> tuple[np.ndarray, np.ndarray]:
+def run_loso_cv(
+    df_train: pd.DataFrame,
+    c_value: float,
+    feature_cols: list[str] = FEATURE_COLS,
+) -> tuple[np.ndarray, np.ndarray]:
     """Run Leave-One-Subject-Out CV and return out-of-fold probabilities and predicted indices."""
-    X = df_train[FEATURE_COLS].to_numpy(dtype=float)
+    X = df_train[feature_cols].to_numpy(dtype=float)
     y_idx = np.array([CLASSES.index(lbl) for lbl in df_train["canonical_label"]], dtype=int)
     groups = df_train["subject_id"].to_numpy()
 
@@ -229,9 +233,13 @@ def evaluate_all(
     summary = build_summary(df)
     print_report(df, summary)
 
+    # Use all 15 features (f1..f15) when appended columns are populated; otherwise keep legacy f1..f12.
+    has_appended_features = not df[APPENDED_FEATURE_COLS].isna().all(axis=None)
+    active_feature_cols = FEATURE_COLS if has_appended_features else FEATURE_COLS_12
+
     # Include OK + LOW_CONFIDENCE rows that have extracted features.
     # Exclude ONLY NO_PERSON, LOW_VISIBILITY, TOO_SMALL (or rows missing features).
-    has_features = ~df[FEATURE_COLS].isna().any(axis=1)
+    has_features = ~df[active_feature_cols].isna().any(axis=1)
     is_main_label = df["label"].isin(RAW_TO_CANONICAL.keys())
     excluded_qualities = {"NO_PERSON", "LOW_VISIBILITY", "TOO_SMALL"}
     kept_qualities = {"OK", "LOW_CONFIDENCE"}
@@ -284,7 +292,7 @@ def evaluate_all(
     y_true = df_train["canonical_label"].tolist()
 
     for c_val in C_GRID:
-        oof_probs, oof_pred = run_loso_cv(df_train, c_val)
+        oof_probs, oof_pred = run_loso_cv(df_train, c_val, active_feature_cols)
         y_pred_labels = [CLASSES[i] for i in oof_pred]
         macro_f1, _ = macro_f1_and_per_class(y_true, y_pred_labels, CLASSES)
         c_results.append((c_val, macro_f1))
@@ -455,7 +463,7 @@ def evaluate_all(
     plot_confidence_sweep(sweep_df, conf_path, f"{title_prefix}Confidence Threshold Sweep (LOSO)")
 
     # Step (g): Fit final model on ALL training rows with chosen C and export JSON.
-    X_all = df_train[FEATURE_COLS].to_numpy(dtype=float)
+    X_all = df_train[active_feature_cols].to_numpy(dtype=float)
     y_all = np.array([CLASSES.index(lbl) for lbl in df_train["canonical_label"]], dtype=int)
     final_params = fit_multinomial_lr(X_all, y_all, best_c)
 
@@ -464,7 +472,7 @@ def evaluate_all(
         "version": "lr_v1",
         "synthetic": bool(synthetic),
         "classes": CLASSES,
-        "feature_names": FEATURE_COLS,
+        "feature_names": active_feature_cols,
         "mean": [round(float(v), 8) for v in final_params.mean],
         "scale": [round(float(v), 8) for v in final_params.scale],
         "weights": [[round(float(w), 8) for w in row] for row in final_params.weights],
@@ -499,7 +507,7 @@ def evaluate_all(
     sample_indices = rng.choice(len(X_all), size=200, replace=(len(X_all) < 200))
     X_parity = X_all[sample_indices]
     p_parity = predict_proba(final_params, X_parity)
-    parity_df = pd.DataFrame(X_parity, columns=FEATURE_COLS)
+    parity_df = pd.DataFrame(X_parity, columns=active_feature_cols)
     for idx, cls_name in enumerate(CLASSES):
         parity_df[f"p_{cls_name}"] = p_parity[:, idx]
     parity_out.parent.mkdir(parents=True, exist_ok=True)

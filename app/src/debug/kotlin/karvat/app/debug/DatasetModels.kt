@@ -45,7 +45,7 @@ data class ProtocolChecklistItem(
         get() = recordedClips >= targetClips
 }
 
-/** Single row matching the exact 30-column dataset CSV schema. */
+/** Single row matching the dataset CSV schema (30 legacy columns + appended f13..f15). */
 data class DatasetRow(
     val sessionId: String,
     val clipId: String,
@@ -65,10 +65,14 @@ data class DatasetRow(
     val nPoses: Int,
     val pickedInRoi: Int,
     val sideSign: Int,
-    val extraRotationDeg: Int
+    val extraRotationDeg: Int,
+    /** Appended columns: f13 rollDeg, f14 |rollDeg|, f15 perpShoulderWidth. */
+    val rollDeg: Float? = null,
+    val absRollDeg: Float? = null,
+    val perpShoulderWidth: Float? = null
 ) {
     fun toCsvLine(): String {
-        val cells = ArrayList<String>(30)
+        val cells = ArrayList<String>(33)
         cells.add(csvEscape(sessionId))
         cells.add(csvEscape(clipId))
         cells.add(csvEscape(subjectId))
@@ -78,9 +82,9 @@ data class DatasetRow(
         cells.add(csvEscape(placement))
         cells.add(timestampMs.toString())
 
-        if (features != null && features.size == FEATURE_COUNT) {
-            for (value in features) {
-                cells.add(formatFloat(value))
+        if (features != null && features.size >= FEATURE_COUNT) {
+            for (idx in 0 until FEATURE_COUNT) {
+                cells.add(formatFloat(features[idx]))
             }
             cells.add(torsoLen?.let(::formatFloat) ?: "")
         } else {
@@ -96,6 +100,9 @@ data class DatasetRow(
         cells.add(pickedInRoi.toString())
         cells.add(sideSign.toString())
         cells.add(extraRotationDeg.toString())
+        cells.add(rollDeg?.let(::formatFloat) ?: "")
+        cells.add(absRollDeg?.let(::formatFloat) ?: "")
+        cells.add(perpShoulderWidth?.let(::formatFloat) ?: "")
         return cells.joinToString(",")
     }
 
@@ -113,7 +120,7 @@ object DatasetSchema {
         "session_id,clip_id,subject_id,label,light,cover,placement,timestamp_ms," +
             "f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,torso_len," +
             "quality,rule_posture,rule_confidence,inference_ms,backend,n_poses,picked_in_roi," +
-            "side_sign,extra_rotation_deg"
+            "side_sign,extra_rotation_deg,f13,f14,f15"
 
     fun buildRow(
         sessionId: String,
@@ -149,7 +156,10 @@ object DatasetSchema {
             nPoses = frame.poses.size,
             pickedInRoi = if (picked) 1 else 0,
             sideSign = config.sideSign,
-            extraRotationDeg = config.extraRotationDeg
+            extraRotationDeg = config.extraRotationDeg,
+            rollDeg = if (picked && features != null && features.hasRoll) features.rollDeg else null,
+            absRollDeg = if (picked && features != null && features.hasRoll) features.absRollDeg else null,
+            perpShoulderWidth = if (picked && features != null) features.perpShoulderWidth else null
         )
     }
 

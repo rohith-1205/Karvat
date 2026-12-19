@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import karvat.core.posture.BedRoi
 import karvat.core.posture.CameraConfig
+import karvat.core.posture.Vec3
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -28,6 +29,19 @@ class CameraConfigStore(private val context: Context) {
         val rawRight = (prefs[KEY_ROI_RIGHT] ?: 1f).coerceIn(rawLeft, 1f)
         val rawBottom = (prefs[KEY_ROI_BOTTOM] ?: 1f).coerceIn(rawTop, 1f)
 
+        val supineNormalRef = if (prefs[KEY_HAS_SUPINE_REF] == true) {
+            val rx = prefs[KEY_SUPINE_REF_X]
+            val ry = prefs[KEY_SUPINE_REF_Y]
+            val rz = prefs[KEY_SUPINE_REF_Z]
+            if (rx != null && ry != null && rz != null) {
+                Vec3(rx, ry, rz).normalized()
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+
         CameraConfig(
             bedRoi = BedRoi(
                 left = rawLeft,
@@ -37,7 +51,8 @@ class CameraConfigStore(private val context: Context) {
             ),
             extraRotationDeg = normalizeRotationDegrees(prefs[KEY_EXTRA_ROTATION_DEG] ?: 0),
             sideSign = if ((prefs[KEY_SIDE_SIGN] ?: 1) < 0) -1 else 1,
-            reportLeftRight = prefs[KEY_REPORT_LEFT_RIGHT] ?: false
+            reportLeftRight = prefs[KEY_REPORT_LEFT_RIGHT] ?: false,
+            supineNormalRef = supineNormalRef
         )
     }
 
@@ -54,6 +69,18 @@ class CameraConfigStore(private val context: Context) {
             prefs[KEY_EXTRA_ROTATION_DEG] = normalizeRotationDegrees(config.extraRotationDeg)
             prefs[KEY_SIDE_SIGN] = if (config.sideSign < 0) -1 else 1
             prefs[KEY_REPORT_LEFT_RIGHT] = config.reportLeftRight
+            val ref = config.supineNormalRef?.normalized()
+            if (ref != null) {
+                prefs[KEY_HAS_SUPINE_REF] = true
+                prefs[KEY_SUPINE_REF_X] = ref.x
+                prefs[KEY_SUPINE_REF_Y] = ref.y
+                prefs[KEY_SUPINE_REF_Z] = ref.z
+            } else {
+                prefs[KEY_HAS_SUPINE_REF] = false
+                prefs.remove(KEY_SUPINE_REF_X)
+                prefs.remove(KEY_SUPINE_REF_Y)
+                prefs.remove(KEY_SUPINE_REF_Z)
+            }
         }
     }
 
@@ -65,6 +92,10 @@ class CameraConfigStore(private val context: Context) {
         private val KEY_EXTRA_ROTATION_DEG = intPreferencesKey("extra_rotation_deg")
         private val KEY_SIDE_SIGN = intPreferencesKey("side_sign")
         private val KEY_REPORT_LEFT_RIGHT = booleanPreferencesKey("report_left_right")
+        private val KEY_HAS_SUPINE_REF = booleanPreferencesKey("has_supine_ref")
+        private val KEY_SUPINE_REF_X = floatPreferencesKey("supine_ref_x")
+        private val KEY_SUPINE_REF_Y = floatPreferencesKey("supine_ref_y")
+        private val KEY_SUPINE_REF_Z = floatPreferencesKey("supine_ref_z")
 
         fun normalizeRotationDegrees(degrees: Int): Int =
             when (((degrees % 360) + 360) % 360) {

@@ -17,12 +17,14 @@ data class BedRoi(
         x in left..right && y in top..bottom
 }
 
-/** Saved camera orientation, bed bounds, and side-classification settings from calibration. */
+/** Saved camera orientation, bed bounds, side sign, and optional 3D supine reference. */
 data class CameraConfig(
     val bedRoi: BedRoi = BedRoi(),
     val extraRotationDeg: Int = 0,
     val sideSign: Int = 1,
-    val reportLeftRight: Boolean = false
+    val reportLeftRight: Boolean = false,
+    /** Calibrated chest normal recorded while the patient lies supine (for Rules v1 3D). */
+    val supineNormalRef: Vec3? = null
 ) {
     init {
         require(

@@ -4,6 +4,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,6 +50,7 @@ import karvat.app.ui.theme.Mint
 import karvat.core.model.CarePlan
 
 /** Bedside settings screen: input source, offline voice, model policy card, stats, and setup links. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     sourceMode: InputSourceMode,
@@ -173,15 +180,17 @@ fun SettingsScreen(
                     ) {
                         Text(
                             text = "Offline voice prompts",
+                            modifier = Modifier.weight(1f).padding(end = 10.dp),
                             style = MaterialTheme.typography.titleMedium,
                             color = Mint,
                             fontWeight = FontWeight.Bold
                         )
                         OutlinedButton(
                             onClick = onTestVoice,
-                            enabled = voiceAvailability.anyOfflineAvailable
+                            enabled = voiceAvailability.anyOfflineAvailable,
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
-                            Text("Test voice", fontWeight = FontWeight.Bold)
+                            Text("Test voice", fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
 
@@ -194,7 +203,10 @@ fun SettingsScreen(
                             val installed = voiceAvailability.isAvailable(lang)
                             Button(
                                 onClick = { onSelectVoiceLanguage(lang) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 60.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (selected) {
                                         Mint
@@ -209,14 +221,23 @@ fun SettingsScreen(
                                 )
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(lang.label, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = lang.label,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
                                     Text(
                                         text = when {
                                             !voiceAvailability.initialized -> "..."
-                                            installed -> "Offline voice ✓"
-                                            else -> "Not installed"
+                                            installed -> "Offline"
+                                            else -> "Missing"
                                         },
-                                        style = MaterialTheme.typography.bodySmall
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }
@@ -255,10 +276,10 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = "Posture model",
