@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import karvat.app.BuildConfig
 import karvat.app.data.InputSourceMode
 import karvat.app.debug.DebugSettingsButton
 import karvat.app.debug.DebugTrialsButton
@@ -52,11 +53,17 @@ fun SettingsScreen(
     selectedModel: SelectedModel,
     loadedModelState: LoadedLrModelState,
     forceLrInDebug: Boolean,
+    requestedBackend: String = "CPU",
+    activeBackend: String = "CPU",
+    preferGpu: Boolean = false,
+    gpuError: String? = null,
+    gpuBlocked: Boolean = false,
     onSelectSource: (InputSourceMode) -> Unit,
     onSelectVoiceLanguage: (VoiceLanguage) -> Unit,
     onTestVoice: () -> Unit,
     onSelectPostureModel: (PostureModelChoice) -> Unit,
     onToggleForceLrDebug: (Boolean) -> Unit,
+    onToggleGpu: (Boolean) -> Unit = {},
     onToggleDemoMode: (Boolean) -> Unit,
     onOpenStats: () -> Unit,
     onOpenCarePlan: () -> Unit,
@@ -101,6 +108,8 @@ fun SettingsScreen(
                         color = Mint,
                         fontWeight = FontWeight.Bold
                     )
+                    val showFakeOption = InputSourcePolicy.showFakeInputOption(BuildConfig.DEBUG)
+                    val safeSourceMode = InputSourcePolicy.effectiveSourceMode(sourceMode, BuildConfig.DEBUG)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -111,12 +120,12 @@ fun SettingsScreen(
                                 .weight(1f)
                                 .height(52.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (sourceMode == InputSourceMode.CAMERA) {
+                                containerColor = if (safeSourceMode == InputSourceMode.CAMERA) {
                                     Mint
                                 } else {
                                     MaterialTheme.colorScheme.background
                                 },
-                                contentColor = if (sourceMode == InputSourceMode.CAMERA) {
+                                contentColor = if (safeSourceMode == InputSourceMode.CAMERA) {
                                     DarkInk
                                 } else {
                                     MaterialTheme.colorScheme.onSurface
@@ -125,21 +134,23 @@ fun SettingsScreen(
                         ) {
                             Text("Camera", fontWeight = FontWeight.Bold)
                         }
-                        Button(
-                            onClick = { onSelectSource(InputSourceMode.FAKE) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(52.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (sourceMode == InputSourceMode.FAKE) {
-                                    FakeBannerRed
-                                } else {
-                                    MaterialTheme.colorScheme.background
-                                },
-                                contentColor = MaterialTheme.colorScheme.onBackground
-                            )
-                        ) {
-                            Text("Fake (testing)", fontWeight = FontWeight.Bold)
+                        if (showFakeOption) {
+                            Button(
+                                onClick = { onSelectSource(InputSourceMode.FAKE) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (safeSourceMode == InputSourceMode.FAKE) {
+                                        FakeBannerRed
+                                    } else {
+                                        MaterialTheme.colorScheme.background
+                                    },
+                                    contentColor = MaterialTheme.colorScheme.onBackground
+                                )
+                            ) {
+                                Text("Fake input", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -348,6 +359,65 @@ fun SettingsScreen(
                             Switch(
                                 checked = forceLrInDebug,
                                 onCheckedChange = onToggleForceLrDebug
+                            )
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Pose inference backend",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Mint,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Use GPU delegate",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Requested: $requestedBackend · Active: $activeBackend",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = preferGpu && !gpuBlocked,
+                            enabled = !gpuBlocked,
+                            onCheckedChange = onToggleGpu
+                        )
+                    }
+                    if (gpuError != null) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = AmberAccent.copy(alpha = 0.2f),
+                            border = BorderStroke(1.dp, AmberAccent)
+                        ) {
+                            Text(
+                                text = gpuError,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = AmberAccent,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }

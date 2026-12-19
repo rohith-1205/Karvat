@@ -7,9 +7,12 @@
     <!-- Tactile turning reminders on the device vibrator (no network involved). -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!-- Privacy guarantee: ensure no dependency can merge INTERNET permission. -->
+    <!-- Privacy guarantee: ensure no dependency can merge network permissions. -->
     <uses-permission
         android:name="android.permission.INTERNET"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.ACCESS_NETWORK_STATE"
         tools:node="remove" />
 
     <application

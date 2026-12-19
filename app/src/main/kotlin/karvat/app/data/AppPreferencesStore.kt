@@ -37,6 +37,8 @@ data class AppPreferences(
     val voiceLanguage: VoiceLanguage = VoiceLanguage.ENGLISH,
     val postureModelChoice: PostureModelChoice? = null,
     val forceLrInDebug: Boolean = false,
+    val preferGpu: Boolean = false,
+    val gpuBlockedMessage: String? = null,
     val persistedEngineState: PersistedEngineState? = null
 ) {
     val hasConsent: Boolean
@@ -76,6 +78,8 @@ class AppPreferencesStore(private val context: Context) {
             PostureModelChoice.entries.firstOrNull { it.name == raw }
         }
         val forceLrDebug = prefs[KEY_FORCE_LR_DEBUG] ?: false
+        val preferGpu = prefs[KEY_PREFER_GPU] ?: false
+        val gpuBlockedMessage = prefs[KEY_GPU_BLOCKED_MSG]
 
         val persistedState = decodePersistedEngineState(prefs)
 
@@ -88,6 +92,8 @@ class AppPreferencesStore(private val context: Context) {
             voiceLanguage = voiceLanguage,
             postureModelChoice = modelChoice,
             forceLrInDebug = forceLrDebug,
+            preferGpu = preferGpu && gpuBlockedMessage == null,
+            gpuBlockedMessage = gpuBlockedMessage,
             persistedEngineState = persistedState
         )
     }
@@ -141,6 +147,21 @@ class AppPreferencesStore(private val context: Context) {
     suspend fun setForceLrInDebug(force: Boolean) {
         context.appPreferencesDataStore.edit { prefs ->
             prefs[KEY_FORCE_LR_DEBUG] = force
+        }
+    }
+
+    suspend fun setPreferGpu(preferGpu: Boolean) {
+        context.appPreferencesDataStore.edit { prefs ->
+            // Never auto-enable GPU if a previous GPU initialization/runtime failure occurred.
+            val blocked = prefs[KEY_GPU_BLOCKED_MSG] != null
+            prefs[KEY_PREFER_GPU] = preferGpu && !blocked
+        }
+    }
+
+    suspend fun recordGpuFailure(reason: String) {
+        context.appPreferencesDataStore.edit { prefs ->
+            prefs[KEY_PREFER_GPU] = false
+            prefs[KEY_GPU_BLOCKED_MSG] = reason
         }
     }
 
@@ -209,6 +230,8 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_VOICE_LANGUAGE = stringPreferencesKey("voice_language")
         private val KEY_POSTURE_MODEL = stringPreferencesKey("posture_model")
         private val KEY_FORCE_LR_DEBUG = booleanPreferencesKey("force_lr_debug")
+        private val KEY_PREFER_GPU = booleanPreferencesKey("prefer_gpu")
+        private val KEY_GPU_BLOCKED_MSG = stringPreferencesKey("gpu_blocked_msg")
         private val KEY_ENGINE_TYPE = stringPreferencesKey("engine_type")
         private val KEY_ENGINE_POSTURE = stringPreferencesKey("engine_posture")
         private val KEY_ENGINE_LAST_CONFIRMED_AT = longPreferencesKey("engine_last_confirmed_at")

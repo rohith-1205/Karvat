@@ -7,5 +7,6 @@ data class PostureObservation(
     val confidence: Float,
     val quality: Quality,
     val inferenceMs: Int,
-    val backend: String
+    val backend: String,
+    val suggestedSide: Posture? = null
 )

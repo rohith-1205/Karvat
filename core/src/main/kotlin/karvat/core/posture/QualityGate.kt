@@ -14,8 +14,11 @@ object QualityGate {
     }
 
     /** Rejects low-confidence classifications so unclear views never trigger a false turn. */
-    fun checkPostClassification(confidence: Float): Quality {
-        return if (confidence < PostureConfig.MIN_CONFIDENCE) {
+    fun checkPostClassification(
+        confidence: Float,
+        minConfidence: Float = PostureConfig.MIN_CONFIDENCE
+    ): Quality {
+        return if (confidence < minConfidence) {
             Quality.LOW_CONFIDENCE
         } else {
             Quality.OK

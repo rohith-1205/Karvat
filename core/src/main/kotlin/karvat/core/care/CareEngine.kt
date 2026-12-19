@@ -74,6 +74,9 @@ class CareEngine(
     private var changeDetectedAt: Long? = null
     private var lastAlertAt: Long? = null
     private var missedRecordedForInterval = false
+    private var suppressedPosture: Posture? = null
+    private var suppressedAtMs: Long = 0L
+    private var invalidStreakStartMs: Long? = null
 
     /** Starts bedside monitoring from [initialPosture] and sets the first turning deadline. */
     fun start(initialPosture: Posture) {
@@ -93,12 +96,14 @@ class CareEngine(
                 changeDetectedAt = null
                 lastAlertAt = null
                 missedRecordedForInterval = false
+                clearSuppression()
                 preChangeStateType = CareStateType.MONITORING
                 preViewLostStateType = CareStateType.MONITORING
                 _state.value = CareState(
                     type = CareStateType.MONITORING,
                     currentPosture = initialPosture,
                     detectedPosture = null,
+                    suggestedSide = null,
                     lastConfirmedAt = now,
                     dueAt = now + intervalMs(),
                     alertLevel = 0,
@@ -113,25 +118,41 @@ class CareEngine(
     /** Processes one classified posture frame without ever resetting the turning clock automatically. */
     fun onObservation(o: PostureObservation) {
         val current = _state.value
+        updateInvalidStreakForSuppression(o)
         when (current.type) {
             CareStateType.SETUP,
             CareStateType.PAUSED,
             CareStateType.CHANGE_DETECTED -> Unit
 
             CareStateType.CALIBRATING -> {
-                val stablePosture = debouncer.offer(o) ?: return
-                if (stablePosture == current.currentPosture) {
-                    val targetType = if (isDue(o.timeMs)) CareStateType.DUE else CareStateType.MONITORING
+                val stablePosture = debouncer.offer(o)
+                val signal = unclearTracker.offer(o, stablePosture)
+                if (signal == UnclearSignal.VIEW_LOST) {
+                    preViewLostStateType = CareStateType.MONITORING
                     _state.value = current.copy(
-                        type = targetType,
-                        timeInPositionMs = segmentTracker.timeInPosition(o.timeMs)
+                        type = CareStateType.VIEW_LOST,
+                        timeInPositionMs = segmentTracker.timeInPosition(o.timeMs),
+                        viewLostReason = null
                     )
-                } else {
-                    enterChangeDetected(
-                        fromState = if (isDue(o.timeMs)) CareStateType.DUE else CareStateType.MONITORING,
-                        detected = stablePosture,
-                        atMs = o.timeMs
-                    )
+                    emitEvent(CareEvent.ViewLost(o.timeMs))
+                    return
+                }
+                if (stablePosture != null) {
+                    if (stablePosture == current.currentPosture) {
+                        val targetType = if (isDue(o.timeMs)) CareStateType.DUE else CareStateType.MONITORING
+                        _state.value = current.copy(
+                            type = targetType,
+                            timeInPositionMs = segmentTracker.timeInPosition(o.timeMs),
+                            viewLostReason = null
+                        )
+                    } else if (!shouldSuppressChange(o.timeMs, stablePosture)) {
+                        enterChangeDetected(
+                            fromState = if (isDue(o.timeMs)) CareStateType.DUE else CareStateType.MONITORING,
+                            detected = stablePosture,
+                            suggestedSide = resolvedSuggestedSide(stablePosture, o.suggestedSide),
+                            atMs = o.timeMs
+                        )
+                    }
                 }
             }
 
@@ -149,10 +170,14 @@ class CareEngine(
                     emitEvent(CareEvent.ViewLost(o.timeMs))
                     return
                 }
-                if (stablePosture != null && stablePosture != current.currentPosture) {
+                if (stablePosture != null &&
+                    stablePosture != current.currentPosture &&
+                    !shouldSuppressChange(o.timeMs, stablePosture)
+                ) {
                     enterChangeDetected(
                         fromState = current.type,
                         detected = stablePosture,
+                        suggestedSide = resolvedSuggestedSide(stablePosture, o.suggestedSide),
                         atMs = o.timeMs
                     )
                 }
@@ -170,12 +195,20 @@ class CareEngine(
                             timeInPositionMs = segmentTracker.timeInPosition(o.timeMs),
                             viewLostReason = null
                         )
-                    } else {
+                    } else if (!shouldSuppressChange(o.timeMs, stablePosture)) {
                         val baseline = if (isDue(o.timeMs)) CareStateType.DUE else preViewLostStateType
                         enterChangeDetected(
                             fromState = baseline,
                             detected = stablePosture,
+                            suggestedSide = resolvedSuggestedSide(stablePosture, o.suggestedSide),
                             atMs = o.timeMs
+                        )
+                    } else {
+                        val restoredType = if (isDue(o.timeMs)) CareStateType.DUE else preViewLostStateType
+                        _state.value = current.copy(
+                            type = restoredType,
+                            timeInPositionMs = segmentTracker.timeInPosition(o.timeMs),
+                            viewLostReason = null
                         )
                     }
                 }
@@ -191,10 +224,7 @@ class CareEngine(
             CareStateType.SETUP,
             CareStateType.PAUSED -> Unit
 
-            CareStateType.CALIBRATING -> {
-                _state.value = current.copy(timeInPositionMs = segmentTracker.timeInPosition(now))
-            }
-
+            CareStateType.CALIBRATING,
             CareStateType.MONITORING,
             CareStateType.DUE,
             CareStateType.VIEW_LOST -> {
@@ -216,11 +246,13 @@ class CareEngine(
                         )
                     )
                     changeDetectedAt = null
+                    suppressRePrompt(detected, now)
                     debouncer.reset()
                     val returnedType = if (isDue(now)) CareStateType.DUE else preChangeStateType
                     _state.value = current.copy(
                         type = returnedType,
                         detectedPosture = null,
+                        suggestedSide = null,
                         timeInPositionMs = segmentTracker.timeInPosition(now)
                     )
                     evaluateAlertsAndMissed(now)
@@ -282,11 +314,13 @@ class CareEngine(
                     )
                 )
                 changeDetectedAt = null
+                suppressRePrompt(rejectedPosture, now)
                 debouncer.reset()
                 val returnedType = if (isDue(now)) CareStateType.DUE else preChangeStateType
                 _state.value = current.copy(
                     type = returnedType,
                     detectedPosture = null,
+                    suggestedSide = null,
                     timeInPositionMs = segmentTracker.timeInPosition(now)
                 )
             }
@@ -369,6 +403,8 @@ class CareEngine(
                 } else {
                     current.type
                 }
+                debouncer.reset()
+                unclearTracker.markViewLost()
                 _state.value = current.copy(
                     type = CareStateType.VIEW_LOST,
                     timeInPositionMs = segmentTracker.timeInPosition(now),
@@ -378,6 +414,8 @@ class CareEngine(
             }
 
             CareStateType.VIEW_LOST -> {
+                debouncer.reset()
+                unclearTracker.markViewLost()
                 if (current.viewLostReason != reason) {
                     val now = clock.now()
                     _state.value = current.copy(viewLostReason = reason)
@@ -406,6 +444,7 @@ class CareEngine(
                 _state.value = current.copy(
                     type = CareStateType.PAUSED,
                     detectedPosture = null,
+                    suggestedSide = null,
                     timeInPositionMs = segmentTracker.timeInPosition(now),
                     viewLostReason = null
                 )
@@ -441,16 +480,65 @@ class CareEngine(
         }
     }
 
-    private fun enterChangeDetected(fromState: CareStateType, detected: Posture, atMs: Long) {
+    private fun enterChangeDetected(
+        fromState: CareStateType,
+        detected: Posture,
+        suggestedSide: Posture?,
+        atMs: Long
+    ) {
         preChangeStateType = fromState
         changeDetectedAt = atMs
         _state.value = _state.value.copy(
             type = CareStateType.CHANGE_DETECTED,
             detectedPosture = detected,
+            suggestedSide = suggestedSide,
             timeInPositionMs = segmentTracker.timeInPosition(atMs),
             viewLostReason = null
         )
-        emitEvent(CareEvent.ChangeDetected(to = detected, at = atMs))
+        emitEvent(CareEvent.ChangeDetected(to = detected, at = atMs, suggestedSide = suggestedSide))
+    }
+
+    private fun resolvedSuggestedSide(detected: Posture, obsSuggested: Posture?): Posture? = when (detected) {
+        Posture.LEFT_SIDE, Posture.RIGHT_SIDE -> detected
+        Posture.SIDE -> obsSuggested?.takeIf { it == Posture.LEFT_SIDE || it == Posture.RIGHT_SIDE }
+        else -> null
+    }
+
+    private fun suppressRePrompt(posture: Posture, atMs: Long) {
+        suppressedPosture = posture
+        suppressedAtMs = atMs
+        invalidStreakStartMs = null
+    }
+
+    private fun clearSuppression() {
+        suppressedPosture = null
+        suppressedAtMs = 0L
+        invalidStreakStartMs = null
+    }
+
+    private fun updateInvalidStreakForSuppression(o: PostureObservation) {
+        if (suppressedPosture == null) return
+        if (o.posture.isValid) {
+            invalidStreakStartMs = null
+            return
+        }
+        val started = invalidStreakStartMs ?: o.timeMs.also { invalidStreakStartMs = it }
+        if (o.timeMs - started > holdMs()) {
+            clearSuppression()
+        }
+    }
+
+    private fun shouldSuppressChange(nowMs: Long, candidate: Posture): Boolean {
+        val suppressed = suppressedPosture ?: return false
+        if (nowMs - suppressedAtMs >= suppressDurationMs()) {
+            clearSuppression()
+            return false
+        }
+        if (candidate != suppressed) {
+            clearSuppression()
+            return false
+        }
+        return true
     }
 
     private fun evaluateAlertsAndMissed(now: Long) {
@@ -527,6 +615,7 @@ class CareEngine(
     private fun applyClockReset(newPosture: Posture, atMs: Long) {
         debouncer.reset()
         unclearTracker.reset()
+        clearSuppression()
         segmentTracker.update(newPosture, atMs)
         changeDetectedAt = null
         lastAlertAt = null
@@ -537,6 +626,7 @@ class CareEngine(
             type = CareStateType.MONITORING,
             currentPosture = newPosture,
             detectedPosture = null,
+            suggestedSide = null,
             lastConfirmedAt = atMs,
             dueAt = atMs + intervalMs(),
             alertLevel = 0,
@@ -570,7 +660,12 @@ class CareEngine(
     }
 
     private fun intervalMs(): Long = intervalMsFor(plan)
-    private fun graceMs(): Long = plan.graceMin * CareConfig.MS_PER_MINUTE
+    private fun graceMs(): Long =
+        if (plan.demoMode) CareConfig.GRACE_DEMO_MS else plan.graceMin * CareConfig.MS_PER_MINUTE
+    private fun holdMs(): Long =
+        if (plan.demoMode) CareConfig.HOLD_MS_DEMO else CareConfig.HOLD_MS_CARE
+    private fun suppressDurationMs(): Long =
+        if (plan.demoMode) CareConfig.SUPPRESS_SAME_POSTURE_DEMO_MS else CareConfig.SUPPRESS_SAME_POSTURE_CARE_MS
     private fun confirmTimeoutMs(): Long =
         if (plan.demoMode) CareConfig.CONFIRM_TIMEOUT_DEMO else CareConfig.CONFIRM_TIMEOUT
     private fun alertL2AfterMs(): Long =

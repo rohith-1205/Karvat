@@ -26,6 +26,8 @@ HEADER = [
     "backend",
     "n_poses",
     "picked_in_roi",
+    "side_sign",
+    "extra_rotation_deg",
 ]
 
 
@@ -176,6 +178,8 @@ def main() -> None:
                         "CPU",
                         1,
                         1,
+                        1,
+                        0,
                     ])
 
         # UNCLEAR_SET (60 rows)
@@ -202,6 +206,8 @@ def main() -> None:
                 "CPU",
                 1,
                 1,
+                1,
+                0,
             ])
 
         # EMPTY_BED (60 rows, no person picked)
@@ -224,6 +230,8 @@ def main() -> None:
                 int(rng.integers(10, 18)),
                 "CPU",
                 0,
+                0,
+                1,
                 0,
             ])
 
@@ -251,6 +259,8 @@ def main() -> None:
                 "CPU",
                 1,
                 1,
+                1,
+                0,
             ])
 
     with OUT_PATH.open("w", newline="", encoding="utf-8") as f:

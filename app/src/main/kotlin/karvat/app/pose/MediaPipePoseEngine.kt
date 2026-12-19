@@ -12,22 +12,47 @@ import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
 import karvat.core.model.Landmark
 import karvat.core.model.PoseFrame
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
-/** MediaPipe Tasks Vision Pose Landmarker implementation in LIVE_STREAM mode with CPU fallback. */
+/**
+ * MediaPipe Tasks Vision Pose Landmarker implementation in LIVE_STREAM mode.
+ * Thread-safe across analyzer and UI lifecycles, never throws on missing assets or delegate
+ * errors, and exposes observable requested/active backend state + GPU failure reason.
+ */
 class MediaPipePoseEngine(
     private val context: Context,
-    private val useGpu: Boolean = false,
-    private val onGpuFallback: ((String) -> Unit)? = null
+    useGpu: Boolean = false,
+    private val onGpuFallback: ((String) -> Unit)? = null,
+    private val onError: ((String) -> Unit)? = null
 ) : PoseEngine {
 
+    @Volatile
     private var landmarker: PoseLandmarker? = null
+
+    @Volatile
     private var resultCallback: ((PoseFrame) -> Unit)? = null
+
     private val startTimesMs = ConcurrentHashMap<Long, Long>()
     private val engineLock = Any()
 
     @Volatile
     private var gpuEnabled = useGpu
+
+    private val _requestedBackend = MutableStateFlow(if (useGpu) BACKEND_GPU else BACKEND_CPU)
+    val requestedBackendFlow: StateFlow<String> = _requestedBackend.asStateFlow()
+
+    private val _activeBackend = MutableStateFlow(BACKEND_CPU)
+    val activeBackendFlow: StateFlow<String> = _activeBackend.asStateFlow()
+
+    private val _lastGpuError = MutableStateFlow<String?>(null)
+    val lastGpuErrorFlow: StateFlow<String?> = _lastGpuError.asStateFlow()
+
+    private val _lastStartError = MutableStateFlow<String?>(null)
+    val lastStartErrorFlow: StateFlow<String?> = _lastStartError.asStateFlow()
 
     override var backend: String = BACKEND_CPU
         private set
@@ -36,49 +61,81 @@ class MediaPipePoseEngine(
         synchronized(engineLock) {
             resultCallback = onResult
             closeLandmarkerOnly()
+            _lastStartError.value = null
+            _requestedBackend.value = if (gpuEnabled) BACKEND_GPU else BACKEND_CPU
+
+            if (!assetExists(MODEL_ASSET_PATH)) {
+                val msg = "Pose model missing"
+                Log.e(TAG, "$msg: $MODEL_ASSET_PATH not found in assets.")
+                _lastStartError.value = msg
+                onError?.invoke(msg)
+                return
+            }
 
             if (gpuEnabled) {
                 try {
                     landmarker = createLandmarker(Delegate.GPU)
                     backend = BACKEND_GPU
+                    _activeBackend.value = BACKEND_GPU
                     return
                 } catch (t: Throwable) {
-                    Log.w(TAG, "GPU delegate initialization failed; falling back to CPU.", t)
+                    val reason = "GPU not available on this phone: ${t.message ?: t.javaClass.simpleName}"
+                    Log.w(TAG, reason, t)
                     gpuEnabled = false
-                    onGpuFallback?.invoke("GPU unavailable — running on CPU")
+                    _lastGpuError.value = reason
+                    onGpuFallback?.invoke(reason)
                 }
             }
 
-            landmarker = createLandmarker(Delegate.CPU)
-            backend = BACKEND_CPU
+            try {
+                landmarker = createLandmarker(Delegate.CPU)
+                backend = BACKEND_CPU
+                _activeBackend.value = BACKEND_CPU
+            } catch (t: Throwable) {
+                val msg = "Pose engine could not start: ${t.message ?: t.javaClass.simpleName}"
+                Log.e(TAG, msg, t)
+                landmarker = null
+                backend = BACKEND_CPU
+                _activeBackend.value = BACKEND_CPU
+                _lastStartError.value = msg
+                onError?.invoke(msg)
+            }
         }
     }
 
     /**
-     * Switches between GPU and CPU at runtime (e.g. for live camera benchmarks).
-     * Returns `true` if the requested backend became active, or `false` if GPU fell back to CPU.
+     * Switches between GPU and CPU at runtime, recreating the landmarker and updating observable
+     * backend state immediately. Returns `true` if the requested backend became active.
      */
     fun switchBackend(requestGpu: Boolean): Boolean {
-        val cb = resultCallback ?: return false
+        _requestedBackend.value = if (requestGpu) BACKEND_GPU else BACKEND_CPU
+        val cb = resultCallback
         gpuEnabled = requestGpu
+        if (cb == null) {
+            return !requestGpu
+        }
         start(cb)
         return !requestGpu || backend == BACKEND_GPU
     }
 
     override fun process(frame: Bitmap, timeMs: Long) {
-        pruneStaleTimestamps()
-        val activeLandmarker = landmarker ?: return
-        startTimesMs[timeMs] = SystemClock.elapsedRealtime()
-        try {
-            val mpImage = BitmapImageBuilder(frame).build()
-            activeLandmarker.detectAsync(mpImage, timeMs)
-        } catch (t: Throwable) {
-            startTimesMs.remove(timeMs)
-            if (backend == BACKEND_GPU) {
-                Log.w(TAG, "GPU detectAsync failed at runtime; recreating engine on CPU.", t)
-                fallbackToCpuRuntime()
-            } else {
-                Log.e(TAG, "Pose detectAsync failed on CPU.", t)
+        // Hold engineLock across active-landmarker check and detectAsync so close() cannot race.
+        synchronized(engineLock) {
+            pruneStaleTimestamps()
+            val activeLandmarker = landmarker ?: return
+            startTimesMs[timeMs] = SystemClock.elapsedRealtime()
+            try {
+                val mpImage = BitmapImageBuilder(frame).build()
+                activeLandmarker.detectAsync(mpImage, timeMs)
+            } catch (t: Throwable) {
+                startTimesMs.remove(timeMs)
+                if (backend == BACKEND_GPU) {
+                    val reason = "GPU not available on this phone: ${t.message ?: t.javaClass.simpleName}"
+                    Log.w(TAG, "$reason (runtime detectAsync)", t)
+                    fallbackToCpuLocked(reason)
+                } else {
+                    Log.e(TAG, "Pose detectAsync failed on CPU.", t)
+                }
             }
         }
     }
@@ -91,6 +148,15 @@ class MediaPipePoseEngine(
         }
     }
 
+    private fun assetExists(path: String): Boolean =
+        try {
+            context.assets.open(path).use { true }
+        } catch (_: IOException) {
+            false
+        } catch (_: Throwable) {
+            false
+        }
+
     private fun closeLandmarkerOnly() {
         try {
             landmarker?.close()
@@ -99,23 +165,27 @@ class MediaPipePoseEngine(
         landmarker = null
     }
 
-    private fun fallbackToCpuRuntime() {
-        val cb = resultCallback ?: return
+    private fun fallbackToCpuRuntime(reason: String) {
         synchronized(engineLock) {
-            if (backend == BACKEND_CPU) return
-            gpuEnabled = false
-            closeLandmarkerOnly()
-            try {
-                landmarker = createLandmarker(Delegate.CPU)
-                backend = BACKEND_CPU
-                onGpuFallback?.invoke("GPU delegate failed at runtime — switched to CPU")
-            } catch (t: Throwable) {
-                Log.e(TAG, "Failed to recreate PoseLandmarker on CPU.", t)
-            }
+            fallbackToCpuLocked(reason)
         }
-        // Keep callback wired even if synchronized block ran while starting.
-        if (resultCallback == null) {
-            resultCallback = cb
+    }
+
+    private fun fallbackToCpuLocked(reason: String) {
+        if (resultCallback == null || backend == BACKEND_CPU) return
+        gpuEnabled = false
+        _lastGpuError.value = reason
+        closeLandmarkerOnly()
+        try {
+            landmarker = createLandmarker(Delegate.CPU)
+            backend = BACKEND_CPU
+            _activeBackend.value = BACKEND_CPU
+            onGpuFallback?.invoke(reason)
+        } catch (t: Throwable) {
+            val msg = "Pose engine could not start: ${t.message ?: t.javaClass.simpleName}"
+            Log.e(TAG, msg, t)
+            _lastStartError.value = msg
+            onError?.invoke(msg)
         }
     }
 
@@ -136,7 +206,12 @@ class MediaPipePoseEngine(
             .setErrorListener { error ->
                 Log.e(TAG, "MediaPipe PoseLandmarker error on $backend", error)
                 if (backend == BACKEND_GPU) {
-                    fallbackToCpuRuntime()
+                    val reason = "GPU not available on this phone: ${error.message ?: error.javaClass.simpleName}"
+                    fallbackToCpuRuntime(reason)
+                } else {
+                    val msg = "Pose engine could not start: ${error.message ?: error.javaClass.simpleName}"
+                    _lastStartError.value = msg
+                    onError?.invoke(msg)
                 }
             }
             .build()

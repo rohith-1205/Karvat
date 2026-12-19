@@ -40,4 +40,4 @@ adb pull /sdcard/Android/data/karvat.app/files/datasets/. ml/data/
 python ml/check_dataset.py ml/data
 ```
 
-This validates the 28-column CSV header, prints row counts per `subject x label x light x cover`, missing-feature rates, non-`OK` quality rates by cover type, and writes `ml/out/dataset_summary.csv`.
+This validates the 30-column CSV header (including `side_sign` and `extra_rotation_deg`), prints row counts per `subject x label x light x cover`, missing-feature rates, non-`OK` quality rates by cover type, checks camera setup consistency across sessions, and writes `ml/out/dataset_summary.csv`.

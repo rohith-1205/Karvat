@@ -41,9 +41,12 @@ class FailureAndThermalTest {
         assertTrue(thermal.speakOnce)
 
         val hidden = FailurePolicy.decide(FailureKind.APP_NOT_VISIBLE)
+        assertTrue(hidden.enterViewLost)
         assertTrue(hidden.pauseSource)
-        assertEquals("Paused: app not visible", hidden.historyPausedNote)
-        assertTrue(hidden.recalibrateOnReturn)
+        assertEquals("Camera off: app not visible", hidden.statusMessage)
+        assertEquals("Camera off: app not visible", hidden.historyPausedNote)
+        assertTrue(hidden.speakOnce)
+        assertFalse(hidden.recalibrateOnReturn)
     }
 
     @Test

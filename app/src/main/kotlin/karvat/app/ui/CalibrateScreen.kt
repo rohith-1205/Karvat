@@ -27,7 +27,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,12 +62,16 @@ import karvat.core.model.PoseFrame
 import karvat.core.model.Posture
 import karvat.core.posture.BedRoi
 import karvat.core.posture.CameraConfig
+import karvat.core.posture.FittedRect
+import karvat.core.posture.FrameMapping
 import karvat.core.posture.PersonPicker
 import karvat.core.posture.PoseLandmarkIndex
 import karvat.core.posture.PostureConfig
 import karvat.core.posture.PostureEvaluation
 import karvat.core.posture.PosturePipeline
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -87,11 +93,17 @@ private enum class DragTarget {
 @Composable
 fun CalibrateRoute(
     configStore: CameraConfigStore,
+    runningClockDueAtMs: Long? = null,
     onBack: () -> Unit,
     onSaved: () -> Unit = onBack
 ) {
     CameraAccessGate(onBack = onBack) {
-        CalibrateScreen(configStore = configStore, onBack = onBack, onSaved = onSaved)
+        CalibrateScreen(
+            configStore = configStore,
+            runningClockDueAtMs = runningClockDueAtMs,
+            onBack = onBack,
+            onSaved = onSaved
+        )
     }
 }
 
@@ -99,6 +111,7 @@ fun CalibrateRoute(
 @Composable
 fun CalibrateScreen(
     configStore: CameraConfigStore,
+    runningClockDueAtMs: Long? = null,
     onBack: () -> Unit,
     onSaved: () -> Unit = onBack
 ) {
@@ -119,13 +132,30 @@ fun CalibrateScreen(
     var latestFrame by remember { mutableStateOf<PoseFrame?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    val poseEngine = remember { MediaPipePoseEngine(context, useGpu = false) }
+    if (runningClockDueAtMs != null) {
+        LaunchedEffect(runningClockDueAtMs) {
+            while (true) {
+                nowMs = System.currentTimeMillis()
+                delay(1_000L)
+            }
+        }
+    }
+
+    val poseEngine = remember {
+        MediaPipePoseEngine(
+            context = context,
+            useGpu = false,
+            onError = { reason -> cameraError = reason }
+        )
+    }
     val cameraController = remember(poseEngine) { CameraController(context, poseEngine) }
+    val previewFrameSize by cameraController.previewFrameSize.collectAsState()
     val posturePipeline = remember { PosturePipeline() }
     val previewView = remember {
         PreviewView(context).apply {
-            scaleType = PreviewView.ScaleType.FILL_CENTER
+            scaleType = PreviewView.ScaleType.FIT_CENTER
         }
     }
 
@@ -166,6 +196,8 @@ fun CalibrateScreen(
         PoseSkeletonOverlay(
             poses = latestFrame?.poses.orEmpty(),
             extraRotationDegrees = draftConfig.extraRotationDeg,
+            frameWidth = previewFrameSize.first,
+            frameHeight = previewFrameSize.second,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -174,6 +206,8 @@ fun CalibrateScreen(
             CalibrationStep.MARK_BED -> {
                 BedRoiEditorOverlay(
                     rect = previewRect,
+                    frameWidth = previewFrameSize.first,
+                    frameHeight = previewFrameSize.second,
                     onRectChange = { updated ->
                         previewRect = updated
                         draftConfig = draftConfig.copy(
@@ -187,6 +221,8 @@ fun CalibrateScreen(
                 BedRoiOverlay(
                     bedRoi = draftConfig.bedRoi,
                     extraRotationDegrees = draftConfig.extraRotationDeg,
+                    frameWidth = previewFrameSize.first,
+                    frameHeight = previewFrameSize.second,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -199,13 +235,31 @@ fun CalibrateScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            CalibrationHeaderCard(
-                step = step,
-                coreVis = coreVis,
-                sideEvaluation = sideEvaluation,
-                cameraError = cameraError,
-                extraRotationDeg = draftConfig.extraRotationDeg
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (runningClockDueAtMs != null) {
+                    val remaining = (runningClockDueAtMs - nowMs).coerceAtLeast(0L)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = AmberAccent
+                    ) {
+                        Text(
+                            text = "Turning clock still running · next turn in ${formatDurationMmSs(remaining)}",
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = DarkInk,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+                CalibrationHeaderCard(
+                    step = step,
+                    coreVis = coreVis,
+                    sideEvaluation = sideEvaluation,
+                    cameraError = cameraError,
+                    extraRotationDeg = draftConfig.extraRotationDeg
+                )
+            }
 
             CalibrationControls(
                 step = step,
@@ -362,13 +416,19 @@ private fun VisibilityMeterSection(coreVis: Float) {
         color = meterColor,
         trackColor = Color.White.copy(alpha = 0.16f)
     )
+    Spacer(modifier = Modifier.height(8.dp))
+    Text(
+        text = "Best: phone at the foot of the bed, raised, looking up along the body.",
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 @Composable
 private fun SideCheckHeaderSection(sideEvaluation: PostureEvaluation?) {
     val observation = sideEvaluation?.observation
-    val detectedPosture = observation?.posture ?: Posture.NO_PERSON
-    val badgeColor = postureColor(detectedPosture)
+    val rawGuess = observation?.suggestedSide ?: observation?.posture ?: Posture.NO_PERSON
+    val badgeColor = postureColor(rawGuess)
     val confPct = ((observation?.confidence ?: 0f) * 100f).roundToInt()
 
     Text(
@@ -391,7 +451,7 @@ private fun SideCheckHeaderSection(sideEvaluation: PostureEvaluation?) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Detected: ${detectedPosture.name}",
+                text = "Raw side guess: ${rawGuess.name}",
                 style = MaterialTheme.typography.titleMedium,
                 color = badgeColor,
                 fontWeight = FontWeight.Bold
@@ -547,10 +607,14 @@ private fun CalibrationControls(
 @Composable
 private fun BedRoiEditorOverlay(
     rect: NormalizedRect,
+    frameWidth: Int,
+    frameHeight: Int,
     onRectChange: (NormalizedRect) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val currentRect by rememberUpdatedState(rect)
+    val currentFrameW by rememberUpdatedState(frameWidth)
+    val currentFrameH by rememberUpdatedState(frameHeight)
     val currentOnRectChange by rememberUpdatedState(onRectChange)
     val touchRadiusPx = with(LocalDensity.current) { 44.dp.toPx() }
     val handleRadiusPx = with(LocalDensity.current) { 14.dp.toPx() }
@@ -561,11 +625,16 @@ private fun BedRoiEditorOverlay(
         modifier = modifier.pointerInput(Unit) {
             detectDragGestures(
                 onDragStart = { startOffset ->
+                    val fitted = FrameMapping.fittedImageRect(
+                        size.width.toFloat(),
+                        size.height.toFloat(),
+                        currentFrameW,
+                        currentFrameH
+                    )
                     activeTarget = findDragTarget(
                         offset = startOffset,
                         rect = currentRect,
-                        width = size.width.toFloat(),
-                        height = size.height.toFloat(),
+                        fitted = fitted,
                         touchRadiusPx = touchRadiusPx
                     )
                 },
@@ -574,8 +643,14 @@ private fun BedRoiEditorOverlay(
                 onDrag = { change, dragAmount ->
                     val target = activeTarget ?: return@detectDragGestures
                     change.consume()
-                    val w = size.width.toFloat().coerceAtLeast(1f)
-                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    val fitted = FrameMapping.fittedImageRect(
+                        size.width.toFloat(),
+                        size.height.toFloat(),
+                        currentFrameW,
+                        currentFrameH
+                    )
+                    val w = fitted.width.coerceAtLeast(1f)
+                    val h = fitted.height.coerceAtLeast(1f)
                     currentOnRectChange(
                         applyRectDrag(
                             rect = currentRect,
@@ -588,10 +663,11 @@ private fun BedRoiEditorOverlay(
             )
         }
     ) {
-        val leftPx = rect.left * size.width
-        val topPx = rect.top * size.height
-        val rightPx = rect.right * size.width
-        val bottomPx = rect.bottom * size.height
+        val fitted = FrameMapping.fittedImageRect(size.width, size.height, frameWidth, frameHeight)
+        val leftPx = fitted.left + rect.left * fitted.width
+        val topPx = fitted.top + rect.top * fitted.height
+        val rightPx = fitted.left + rect.right * fitted.width
+        val bottomPx = fitted.top + rect.bottom * fitted.height
 
         drawRect(
             color = Mint.copy(alpha = 0.14f),
@@ -641,18 +717,28 @@ private fun bestCoreVisibility(frame: PoseFrame?): Float {
         ?: 0f
 }
 
+private fun formatDurationMmSs(durationMs: Long): String {
+    val totalSeconds = (durationMs.coerceAtLeast(0L)) / 1_000L
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return String.format(Locale.US, "%02d:%02d", minutes, seconds)
+}
+
 private fun findDragTarget(
     offset: Offset,
     rect: NormalizedRect,
-    width: Float,
-    height: Float,
+    fitted: FittedRect,
     touchRadiusPx: Float
 ): DragTarget? {
+    val leftPx = fitted.left + rect.left * fitted.width
+    val topPx = fitted.top + rect.top * fitted.height
+    val rightPx = fitted.left + rect.right * fitted.width
+    val bottomPx = fitted.top + rect.bottom * fitted.height
     val corners = listOf(
-        DragTarget.TOP_LEFT to Offset(rect.left * width, rect.top * height),
-        DragTarget.TOP_RIGHT to Offset(rect.right * width, rect.top * height),
-        DragTarget.BOTTOM_LEFT to Offset(rect.left * width, rect.bottom * height),
-        DragTarget.BOTTOM_RIGHT to Offset(rect.right * width, rect.bottom * height)
+        DragTarget.TOP_LEFT to Offset(leftPx, topPx),
+        DragTarget.TOP_RIGHT to Offset(rightPx, topPx),
+        DragTarget.BOTTOM_LEFT to Offset(leftPx, bottomPx),
+        DragTarget.BOTTOM_RIGHT to Offset(rightPx, bottomPx)
     )
     val nearest = corners.minByOrNull { (_, pos) ->
         hypot(offset.x - pos.x, offset.y - pos.y)
@@ -660,8 +746,7 @@ private fun findDragTarget(
     if (nearest != null && hypot(offset.x - nearest.second.x, offset.y - nearest.second.y) <= touchRadiusPx) {
         return nearest.first
     }
-    val inside = offset.x in (rect.left * width)..(rect.right * width) &&
-        offset.y in (rect.top * height)..(rect.bottom * height)
+    val inside = offset.x in leftPx..rightPx && offset.y in topPx..bottomPx
     return if (inside) DragTarget.INSIDE else null
 }
 

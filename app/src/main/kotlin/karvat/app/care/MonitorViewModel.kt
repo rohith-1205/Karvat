@@ -5,6 +5,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import karvat.app.BuildConfig
 import karvat.app.camera.CameraConfigStore
 import karvat.app.data.AppPreferencesStore
 import karvat.app.data.CareEventEntity
@@ -30,6 +31,7 @@ import karvat.app.pose.ModelSelector
 import karvat.app.pose.PostureModelChoice
 import karvat.app.pose.PostureModelLoader
 import karvat.app.pose.SelectedModel
+import karvat.app.ui.InputSourcePolicy
 import karvat.app.ui.formatClockTime
 import karvat.app.ui.suggestedNextPosture
 import karvat.core.Config
@@ -109,7 +111,7 @@ class MonitorViewModel(
     private var currentSourceMode: InputSourceMode? = null
     private var hasRestoredInitialState = false
     private var lastSavedPersistedState: PersistedEngineState? = null
-    private var pausedByLifecycle = false
+    private var backgroundedSource = false
     private var lastThermalLevel: ThermalLevel = ThermalLevel.UNKNOWN
     private var spokenPermissionMissing = false
     private var spokenThermalHot = false
@@ -142,6 +144,12 @@ class MonitorViewModel(
     private val _forceLrInDebug = MutableStateFlow(false)
     val forceLrInDebug: StateFlow<Boolean> = _forceLrInDebug.asStateFlow()
 
+    private val _preferGpu = MutableStateFlow(false)
+    val preferGpu: StateFlow<Boolean> = _preferGpu.asStateFlow()
+
+    private val _gpuBlockedMessage = MutableStateFlow<String?>(null)
+    val gpuBlockedMessage: StateFlow<String?> = _gpuBlockedMessage.asStateFlow()
+
     private val _selectedModel = MutableStateFlow(
         ModelSelector.select(
             loaded = loadedModelState,
@@ -173,7 +181,9 @@ class MonitorViewModel(
     val isCameraActive: StateFlow<Boolean> = cameraSource.isActive
     val cameraError: StateFlow<String?> = cameraSource.cameraError
     val cameraPermissionMissing: StateFlow<Boolean> = cameraSource.permissionMissing
-    val activeBackend: StateFlow<String> = cameraSource.backend
+    val activeBackend: StateFlow<String> = cameraSource.activeBackend
+    val requestedBackend: StateFlow<String> = cameraSource.requestedBackend
+    val lastGpuError: StateFlow<String?> = cameraSource.lastGpuError
     val fakeSelectedPosture: StateFlow<Posture> = fakeSource.selectedPosture
     val voiceAvailability: StateFlow<VoiceAvailability> = speaker.availability
     val perfSnapshot: StateFlow<PerfSnapshot> = perfMonitor.snapshot
@@ -200,13 +210,21 @@ class MonitorViewModel(
         }
         viewModelScope.launch {
             preferencesStore.preferencesFlow.collect { prefs ->
+                val safeSourceMode = InputSourcePolicy.effectiveSourceMode(prefs.sourceMode, BuildConfig.DEBUG)
                 _plan.value = prefs.carePlan
                 _rotationOrder.value = prefs.rotationOrder
-                _sourceMode.value = prefs.sourceMode
+                _sourceMode.value = safeSourceMode
                 _voiceLanguage.value = prefs.voiceLanguage
                 _forceLrInDebug.value = prefs.forceLrInDebug
+                _preferGpu.value = prefs.preferGpu
+                _gpuBlockedMessage.value = prefs.gpuBlockedMessage
                 speaker.setLanguage(prefs.voiceLanguage)
                 activeSessionId?.let { speaker.logSessionVoice(it) }
+
+                cameraSource.setGpuPreference(
+                    preferGpu = prefs.preferGpu,
+                    gpuBlockedMessage = prefs.gpuBlockedMessage
+                )
 
                 val resolvedModel = ModelSelector.select(
                     loaded = loadedModelState,
@@ -225,7 +243,7 @@ class MonitorViewModel(
                 if (loadedPlan != null) {
                     syncSession(
                         newPlan = loadedPlan,
-                        newSourceMode = prefs.sourceMode,
+                        newSourceMode = safeSourceMode,
                         persistedOnDisk = prefs.persistedEngineState
                     )
                 } else {
@@ -250,27 +268,45 @@ class MonitorViewModel(
         }
     }
 
-    /** Pauses camera source cleanly when app is backgrounded or screen locks (no background monitoring). */
+    /**
+     * Stops only the camera source when the app goes to background or the screen locks.
+     * NEVER pauses CareEngine, speaker alerts, or haptics so turning reminders still fire.
+     */
     fun onAppBackgrounded() {
         val session = activeSession ?: return
         val stateType = session.state.value.type
         if (stateType == CareStateType.SETUP || stateType == CareStateType.PAUSED) return
-        pausedByLifecycle = true
-        haptics.stop()
-        speaker.stop()
+        if (_sourceMode.value != InputSourceMode.CAMERA) return
+
+        backgroundedSource = true
         flushAggregator()
-        session.pause("Paused: app not visible")
+        session.pauseSourceForBackground(BACKGROUND_VIEW_LOST_REASON)
+        if (stateType == CareStateType.CHANGE_DETECTED) {
+            // CareEngine stays in CHANGE_DETECTED; still speak the background notice once.
+            speaker.speakNotice(BACKGROUND_VOICE_NOTICE)
+        }
     }
 
-    /** Resumes into CALIBRATING view re-check when returning from background/lock screen. */
+    /** Rebinds the camera source when returning so VIEW_RESTORED resumes monitoring automatically. */
     fun onAppForegrounded() {
-        if (pausedByLifecycle) {
-            pausedByLifecycle = false
-            activeSession?.resume()
+        if (backgroundedSource) {
+            backgroundedSource = false
+            activeSession?.resumeSourceFromBackground()
         }
         if (_sourceMode.value == InputSourceMode.CAMERA) {
             cameraSource.recheckPermissionAndBind()
         }
+    }
+
+    /** Toggles GPU delegate preference in Settings, recreating the pose engine immediately. */
+    fun setGpuEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.setPreferGpu(enabled)
+        }
+        cameraSource.setGpuPreference(
+            preferGpu = enabled,
+            gpuBlockedMessage = _gpuBlockedMessage.value
+        )
     }
 
     fun selectFakePosture(posture: Posture) {
@@ -301,7 +337,7 @@ class MonitorViewModel(
     }
 
     fun pause() {
-        pausedByLifecycle = false
+        backgroundedSource = false
         haptics.stop()
         speaker.stop()
         flushAggregator()
@@ -309,7 +345,7 @@ class MonitorViewModel(
     }
 
     fun resume() {
-        pausedByLifecycle = false
+        backgroundedSource = false
         activeSession?.resume()
     }
 
@@ -366,7 +402,10 @@ class MonitorViewModel(
                     val gpuRow = collectBenchmarkPhase("GPU")
                     results.add(gpuRow)
                 } else {
-                    gpuMessage = "GPU not available: CPU only"
+                    val reason = cameraSource.lastGpuError.value
+                        ?: "GPU not available on this phone"
+                    gpuMessage = reason
+                    preferencesStore.recordGpuFailure(reason)
                 }
 
                 cameraSource.switchBackend(useGpu = false)
@@ -433,6 +472,9 @@ class MonitorViewModel(
             }
 
             FailureKind.GPU_DELEGATE_FAILED -> {
+                viewModelScope.launch {
+                    preferencesStore.recordGpuFailure(message)
+                }
                 val sid = activeSessionId
                 if (sid != null) {
                     viewModelScope.launch {
@@ -792,5 +834,7 @@ class MonitorViewModel(
     private companion object {
         const val TEN_MINUTES_MS = 10 * 60_000L
         const val MAX_10MIN_SAMPLES = 2_000
+        const val BACKGROUND_VIEW_LOST_REASON = "Camera off: app not visible"
+        const val BACKGROUND_VOICE_NOTICE = "Camera paused. Keep Karvat open to keep watching."
     }
 }

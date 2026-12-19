@@ -4,7 +4,15 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-APK_PATH="app/build/outputs/apk/release/app-release.apk"
+if [[ -n "${ANDROID_HOME:-}" && -d "$ANDROID_HOME/cmdline-tools/latest/bin" ]]; then
+  export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+elif [[ -n "${ANDROID_SDK_ROOT:-}" && -d "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin" ]]; then
+  export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$PATH"
+fi
+
+SIGNED_APK_PATH="app/build/outputs/apk/release/app-release.apk"
+UNSIGNED_APK_PATH="app/build/outputs/apk/release/app-release-unsigned.apk"
+MAPPING_PATH="app/build/outputs/mapping/release/mapping.txt"
 ASSETS_DIR="app/src/main/assets"
 RESULTS_ROWS=()
 
@@ -19,7 +27,13 @@ fail() {
 
 echo "==> Building release APK..."
 ./gradlew :app:assembleRelease || fail "Build" "assembleRelease failed"
-[[ -f "$APK_PATH" ]] || fail "Build" "Missing $APK_PATH"
+if [[ -f "$SIGNED_APK_PATH" ]]; then
+  APK_PATH="$SIGNED_APK_PATH"
+elif [[ -f "$UNSIGNED_APK_PATH" ]]; then
+  APK_PATH="$UNSIGNED_APK_PATH"
+else
+  fail "Build" "Missing release APK ($SIGNED_APK_PATH or $UNSIGNED_APK_PATH)"
+fi
 pass "Release APK" "$APK_PATH ($(du -h "$APK_PATH" | cut -f1))"
 
 # 1. Permissions check
@@ -56,16 +70,14 @@ else
   pass "Model" "Shipping Rules v0 only"
 fi
 
-# 3. Debug-only code absent from release dex
-echo "==> Checking release DEX for debug-only classes..."
-if command -v apkanalyzer >/dev/null 2>&1; then
-  DEX_CLASSES="$(apkanalyzer dex packages "$APK_PATH")"
-  echo "$DEX_CLASSES" | grep -E "DatasetScreen|TrialLogger|FakePostureSource" && \
-    fail "DebugCode" "Debug-only class found in release DEX"
-  pass "Release DEX" "No DatasetScreen, TrialLogger, or FakePostureSource"
-else
-  fail "Release DEX" "apkanalyzer not found on PATH"
+# 3. Debug-only code absent from release R8 mapping
+echo "==> Checking R8 mapping.txt for original debug-only class names..."
+[[ -f "$MAPPING_PATH" ]] || fail "DebugCode" "Missing R8 mapping file at $MAPPING_PATH"
+DEBUG_ONLY_REGEX='karvat\.app\.debug\.(DatasetScreen|DatasetScreenKt|DatasetModels|DatasetSchema|DatasetCsvStore|DatasetFileProvider|DatasetRoute|TrialScreen|TrialScreenKt|TrialModels|TrialCsvStore|TrialLoggerRoute|BeepHelper)([^A-Za-z0-9_]|$)'
+if grep -E "$DEBUG_ONLY_REGEX" "$MAPPING_PATH"; then
+  fail "DebugCode" "Debug-only class found in R8 $MAPPING_PATH"
 fi
+pass "R8 Mapping" "No debug-only Dataset/Trial/BeepHelper classes in mapping.txt"
 
 # 4. No image/video files in assets
 echo "==> Checking assets for image/video files..."
@@ -82,10 +94,10 @@ else
   pass "Offline Voice" "docs/results/voice.md not present yet (Not measured yet)"
 fi
 
-# 6. Full unit test suite
+# 6. Full unit test suite (includes InputSourcePolicyTest verifying release hides Fake input)
 echo "==> Running ./gradlew test..."
 ./gradlew test || fail "Tests" "./gradlew test failed"
-pass "Unit Tests" "./gradlew test passed"
+pass "Unit Tests" "./gradlew test passed (including InputSourcePolicyTest)"
 
 echo ""
 echo "================ RELEASE GATE SUMMARY ================"

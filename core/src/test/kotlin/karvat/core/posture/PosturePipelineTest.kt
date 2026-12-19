@@ -239,6 +239,81 @@ class PosturePipelineTest {
         assertEquals(Posture.UNCLEAR, obs.posture)
         assertEquals(Quality.LOW_CONFIDENCE, obs.quality)
         assertTrue(obs.confidence < PostureConfig.MIN_CONFIDENCE)
+        assertNull(obs.suggestedSide)
+    }
+
+    @Test
+    fun `SIDE output carries best LEFT_SIDE or RIGHT_SIDE suggestion while SUPINE has null suggestion`() {
+        val sidePose = buildPose(
+            hipMidX = 0.50f,
+            hipMidY = 0.70f,
+            torsoLen = 0.40f,
+            shoulderHalfWidth = 0.04f,
+            hipHalfWidth = 0.04f,
+            noseOffsetX = 0.08f
+        )
+        val sideObs = pipeline.process(
+            frameWith(sidePose),
+            defaultConfig.copy(reportLeftRight = false, sideSign = 1)
+        )
+        assertEquals(Posture.SIDE, sideObs.posture)
+        assertEquals(Posture.LEFT_SIDE, sideObs.suggestedSide)
+
+        val flippedObs = pipeline.process(
+            frameWith(sidePose),
+            defaultConfig.copy(reportLeftRight = false, sideSign = -1)
+        )
+        assertEquals(Posture.SIDE, flippedObs.posture)
+        assertEquals(Posture.RIGHT_SIDE, flippedObs.suggestedSide)
+
+        val supinePose = buildPose(
+            hipMidX = 0.50f,
+            hipMidY = 0.70f,
+            torsoLen = 0.40f,
+            shoulderHalfWidth = 0.16f,
+            hipHalfWidth = 0.10f,
+            noseOffsetX = 0.0f
+        )
+        val supineObs = pipeline.process(frameWith(supinePose), defaultConfig)
+        assertEquals(Posture.SUPINE, supineObs.posture)
+        assertNull(supineObs.suggestedSide)
+    }
+
+    @Test
+    fun `LR classifier uses clamped model minConfidence while RuleClassifier uses PostureConfig`() {
+        val baseModelJson = javaClass.getResourceAsStream("/synthetic/posture_lr_synthetic.json")
+            ?.bufferedReader(Charsets.UTF_8)
+            ?.use { it.readText() }
+            ?: error("Missing /synthetic/posture_lr_synthetic.json")
+
+        val lowThreshModel = LrModel.fromJson(
+            baseModelJson.replace("\"min_confidence\": 0.5", "\"min_confidence\": 0.2"),
+            allowSynthetic = true
+        )
+        val highThreshModel = LrModel.fromJson(
+            baseModelJson.replace("\"min_confidence\": 0.5", "\"min_confidence\": 0.99"),
+            allowSynthetic = true
+        )
+
+        assertEquals(0.50f, LrClassifier(lowThreshModel).minConfidence, 1e-6f)
+        assertEquals(0.95f, LrClassifier(highThreshModel).minConfidence, 1e-6f)
+        assertEquals(PostureConfig.MIN_CONFIDENCE, RuleClassifier().minConfidence, 1e-6f)
+
+        // With threshold clamped at 0.95, an observation below 0.95 is gated as LOW_CONFIDENCE.
+        val lrPipelineStrict = PosturePipeline(LrClassifier(highThreshModel))
+        val borderlinePose = buildPose(
+            hipMidX = 0.50f,
+            hipMidY = 0.70f,
+            torsoLen = 0.40f,
+            shoulderHalfWidth = 0.104f,
+            hipHalfWidth = 0.08f,
+            noseOffsetX = 0.0f
+        )
+        val strictObs = lrPipelineStrict.process(frameWith(borderlinePose), defaultConfig)
+        if (strictObs.confidence < 0.95f) {
+            assertEquals(Posture.UNCLEAR, strictObs.posture)
+            assertEquals(Quality.LOW_CONFIDENCE, strictObs.quality)
+        }
     }
 
     private fun frameWith(pose: List<Landmark>): PoseFrame = PoseFrame(

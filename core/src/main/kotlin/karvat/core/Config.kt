@@ -31,4 +31,10 @@ object Config {
 
     /** Duration in milliseconds of a V4 still-session false-prompt trial (20 minutes). */
     const val TRIAL_V4_DURATION_MS = 20 * 60_000L
+
+    /** Lower clamp for LR v1 per-model confidence threshold. */
+    const val LR_MIN_CONFIDENCE_FLOOR = 0.50f
+
+    /** Upper clamp for LR v1 per-model confidence threshold. */
+    const val LR_MIN_CONFIDENCE_CEIL = 0.95f
 }

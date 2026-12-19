@@ -1,6 +1,7 @@
 package karvat.app.care
 
 import karvat.app.pose.PostureSource
+import karvat.core.care.CareConfig
 import karvat.core.care.CareEvent
 import karvat.core.care.CareStateType
 import karvat.core.care.Evidence
@@ -127,6 +128,74 @@ class MonitorSessionTest {
         session.resume()
         assertEquals(CareStateType.CALIBRATING, session.state.value.type)
         assertEquals(startsBefore + 1, source.startCount)
+
+        session.stopSession()
+    }
+
+    @Test
+    fun `backgroundingKeepsClockAndAlertsRunning`() = runBlocking {
+        val clock = FakeClock(start = 0L)
+        val source = ControlledFakeSource()
+        val session = MonitorSession(
+            clock = clock,
+            plan = demoPlan,
+            source = source,
+            scope = this,
+            observationDispatcher = Dispatchers.Unconfined,
+            autoTick = false
+        )
+
+        session.startSession()
+        source.emit(obs(Posture.SUPINE, clock.now()))
+        val originalDueAt = session.state.value.dueAt
+        val stopsBefore = source.stopCount
+
+        session.pauseSourceForBackground("Camera off: app not visible")
+
+        assertEquals(stopsBefore + 1, source.stopCount)
+        assertEquals(CareStateType.VIEW_LOST, session.state.value.type)
+        assertEquals("Camera off: app not visible", session.state.value.viewLostReason)
+        assertEquals(originalDueAt, session.state.value.dueAt)
+
+        // Turning clock keeps ticking and L1 alert still fires while backgrounded.
+        clock.advance(CareConfig.DEMO_INTERVAL)
+        session.tick()
+        assertEquals(1, session.state.value.alertLevel)
+        assertTrue(session.events.value.any { it is CareEvent.AlertFired && it.level == 1 })
+
+        session.stopSession()
+    }
+
+    @Test
+    fun `foregroundRestoresMonitoring`() = runBlocking {
+        val clock = FakeClock(start = 0L)
+        val source = ControlledFakeSource()
+        val session = MonitorSession(
+            clock = clock,
+            plan = demoPlan,
+            source = source,
+            scope = this,
+            observationDispatcher = Dispatchers.Unconfined,
+            autoTick = false
+        )
+
+        session.startSession()
+        source.emit(obs(Posture.SUPINE, clock.now()))
+        session.pauseSourceForBackground("Camera off: app not visible")
+        assertEquals(CareStateType.VIEW_LOST, session.state.value.type)
+
+        val startsBefore = source.startCount
+        session.resumeSourceFromBackground()
+        assertEquals(startsBefore + 1, source.startCount)
+
+        // Feeding stable SUPINE frames brings VIEW_LOST back to MONITORING via VIEW_RESTORED
+        // (quorum at 4s + demo hold 10s = restored by 14s).
+        repeat(15) {
+            clock.advance(1_000L)
+            source.emit(obs(Posture.SUPINE, clock.now()))
+        }
+        assertEquals(CareStateType.MONITORING, session.state.value.type)
+        assertTrue(session.events.value.any { it is CareEvent.ViewRestored })
 
         session.stopSession()
     }

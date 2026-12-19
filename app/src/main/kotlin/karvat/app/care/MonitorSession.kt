@@ -144,6 +144,24 @@ class MonitorSession(
         }
     }
 
+    /**
+     * Stops only the camera source when the app goes to background or the screen locks,
+     * transitioning the engine to VIEW_LOST so the turning clock and alerts keep running.
+     */
+    fun pauseSourceForBackground(reason: String) {
+        source.stop()
+        synchronized(engineLock) {
+            engine.onSourceFailure(reason)
+        }
+    }
+
+    /** Restarts the observation source on return from background so VIEW_RESTORED recovers automatically. */
+    fun resumeSourceFromBackground() {
+        if (state.value.type != CareStateType.PAUSED) {
+            source.start()
+        }
+    }
+
     @JvmOverloads
     fun pause(reason: String? = null) {
         source.stop()

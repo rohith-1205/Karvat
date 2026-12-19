@@ -12,6 +12,7 @@ import androidx.camera.core.CameraUnavailableException
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -25,6 +26,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -36,7 +40,10 @@ enum class CameraFailureType {
     DISCONNECTED
 }
 
-/** Binds CameraX Preview + ImageAnalysis and forwards throttled, rotated frames to [PoseEngine]. */
+/**
+ * Binds CameraX Preview + ImageAnalysis with matching 4:3 aspect ratio and forwards
+ * throttled, upright bitmaps to [PoseEngine].
+ */
 class CameraController(
     private val context: Context,
     private val poseEngine: PoseEngine,
@@ -48,6 +55,9 @@ class CameraController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var configJob: Job? = null
     private var cameraProvider: ProcessCameraProvider? = null
+
+    private val _previewFrameSize = MutableStateFlow(DEFAULT_PREVIEW_W to DEFAULT_PREVIEW_H)
+    val previewFrameSize: StateFlow<Pair<Int, Int>> = _previewFrameSize.asStateFlow()
 
     fun setSampleIntervalMs(intervalMs: Long) {
         throttler.setIntervalMs(intervalMs)
@@ -79,7 +89,9 @@ class CameraController(
                     val provider = providerFuture.get()
                     cameraProvider = provider
 
+                    // Match Preview and ImageAnalysis 4:3 aspect ratio so FIT_CENTER overlays align.
                     val resolutionSelector = ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                         .setResolutionStrategy(
                             ResolutionStrategy(
                                 Size(TARGET_WIDTH, TARGET_HEIGHT),
@@ -101,9 +113,12 @@ class CameraController(
 
                     provider.unbindAll()
                     val boundCamera = if (previewView != null) {
-                        val preview = Preview.Builder().build().also {
-                            it.surfaceProvider = previewView.surfaceProvider
-                        }
+                        val preview = Preview.Builder()
+                            .setResolutionSelector(resolutionSelector)
+                            .build()
+                            .also {
+                                it.surfaceProvider = previewView.surfaceProvider
+                            }
                         provider.bindToLifecycle(
                             lifecycleOwner,
                             CameraSelector.DEFAULT_BACK_CAMERA,
@@ -130,7 +145,7 @@ class CameraController(
                         onFailure(failureType, msg)
                         onError(msg)
                     }
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     val failureType = classifyBindException(e)
                     val msg = if (failureType == CameraFailureType.BUSY) {
                         "Camera busy"
@@ -148,6 +163,7 @@ class CameraController(
 
     private fun analyzeFrame(imageProxy: ImageProxy) {
         try {
+            updatePreviewFrameSize(imageProxy)
             val nowMs = SystemClock.elapsedRealtime()
             if (!throttler.shouldProcess(nowMs)) {
                 return
@@ -158,8 +174,22 @@ class CameraController(
                 totalRotationDegrees = imageProxy.imageInfo.rotationDegrees + extraRotationDegrees.get()
             )
             poseEngine.process(uprightBitmap, nowMs)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Frame analysis failed on analyzer thread", t)
         } finally {
             imageProxy.close()
+        }
+    }
+
+    private fun updatePreviewFrameSize(imageProxy: ImageProxy) {
+        val sensorRot = ((imageProxy.imageInfo.rotationDegrees % 360) + 360) % 360
+        val oriented = if (sensorRot == 90 || sensorRot == 270) {
+            imageProxy.height to imageProxy.width
+        } else {
+            imageProxy.width to imageProxy.height
+        }
+        if (oriented.first > 0 && oriented.second > 0 && _previewFrameSize.value != oriented) {
+            _previewFrameSize.value = oriented
         }
     }
 
@@ -216,5 +246,7 @@ class CameraController(
         private const val TAG = "CameraController"
         private const val TARGET_WIDTH = 640
         private const val TARGET_HEIGHT = 480
+        private const val DEFAULT_PREVIEW_W = 480
+        private const val DEFAULT_PREVIEW_H = 640
     }
 }

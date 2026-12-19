@@ -61,12 +61,16 @@ class PosturePipeline(
             )
         }
 
-        val (rawPosture, confidence) = classifier.classify(features, config)
-        val postQuality = QualityGate.checkPostClassification(confidence)
-        val finalPosture = if (postQuality == Quality.OK) rawPosture else Posture.UNCLEAR
+        val classification = classifier.classifyWithSuggestion(features, config)
+        val postQuality = QualityGate.checkPostClassification(
+            confidence = classification.confidence,
+            minConfidence = classifier.minConfidence
+        )
+        val finalPosture = if (postQuality == Quality.OK) classification.posture else Posture.UNCLEAR
+        val suggestedSide = if (finalPosture.isValid) classification.suggestedSide else null
 
         return PostureEvaluation(
-            observation = observation(frame, finalPosture, confidence, postQuality),
+            observation = observation(frame, finalPosture, classification.confidence, postQuality, suggestedSide),
             features = features,
             pickedPose = picked
         )
@@ -76,13 +80,15 @@ class PosturePipeline(
         frame: PoseFrame,
         posture: Posture,
         confidence: Float,
-        quality: Quality
+        quality: Quality,
+        suggestedSide: Posture? = null
     ): PostureObservation = PostureObservation(
         timeMs = frame.timeMs,
         posture = posture,
         confidence = confidence,
         quality = quality,
         inferenceMs = frame.inferenceMs,
-        backend = frame.backend
+        backend = frame.backend,
+        suggestedSide = suggestedSide
     )
 }

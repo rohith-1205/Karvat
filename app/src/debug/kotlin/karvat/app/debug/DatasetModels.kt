@@ -1,6 +1,7 @@
 package karvat.app.debug
 
 import karvat.core.model.PoseFrame
+import karvat.core.posture.CameraConfig
 import karvat.core.posture.PostureEvaluation
 import java.util.Locale
 
@@ -44,7 +45,7 @@ data class ProtocolChecklistItem(
         get() = recordedClips >= targetClips
 }
 
-/** Single row matching the exact 28-column dataset CSV schema. */
+/** Single row matching the exact 30-column dataset CSV schema. */
 data class DatasetRow(
     val sessionId: String,
     val clipId: String,
@@ -62,10 +63,12 @@ data class DatasetRow(
     val inferenceMs: Int,
     val backend: String,
     val nPoses: Int,
-    val pickedInRoi: Int
+    val pickedInRoi: Int,
+    val sideSign: Int,
+    val extraRotationDeg: Int
 ) {
     fun toCsvLine(): String {
-        val cells = ArrayList<String>(28)
+        val cells = ArrayList<String>(30)
         cells.add(csvEscape(sessionId))
         cells.add(csvEscape(clipId))
         cells.add(csvEscape(subjectId))
@@ -91,6 +94,8 @@ data class DatasetRow(
         cells.add(csvEscape(backend))
         cells.add(nPoses.toString())
         cells.add(pickedInRoi.toString())
+        cells.add(sideSign.toString())
+        cells.add(extraRotationDeg.toString())
         return cells.joinToString(",")
     }
 
@@ -107,7 +112,8 @@ object DatasetSchema {
     const val CSV_HEADER =
         "session_id,clip_id,subject_id,label,light,cover,placement,timestamp_ms," +
             "f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,torso_len," +
-            "quality,rule_posture,rule_confidence,inference_ms,backend,n_poses,picked_in_roi"
+            "quality,rule_posture,rule_confidence,inference_ms,backend,n_poses,picked_in_roi," +
+            "side_sign,extra_rotation_deg"
 
     fun buildRow(
         sessionId: String,
@@ -119,7 +125,8 @@ object DatasetSchema {
         placement: String,
         timestampMs: Long,
         frame: PoseFrame,
-        evaluation: PostureEvaluation
+        evaluation: PostureEvaluation,
+        config: CameraConfig = CameraConfig()
     ): DatasetRow {
         val picked = evaluation.pickedPose != null
         val features = evaluation.features
@@ -140,7 +147,9 @@ object DatasetSchema {
             inferenceMs = frame.inferenceMs,
             backend = frame.backend,
             nPoses = frame.poses.size,
-            pickedInRoi = if (picked) 1 else 0
+            pickedInRoi = if (picked) 1 else 0,
+            sideSign = config.sideSign,
+            extraRotationDeg = config.extraRotationDeg
         )
     }
 

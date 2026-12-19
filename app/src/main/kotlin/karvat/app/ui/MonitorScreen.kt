@@ -94,13 +94,15 @@ fun MonitorRoute(
     onOpenStats: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenCalibrate: () -> Unit = {},
     onBackToSetup: () -> Unit
 ) {
     MonitorScreen(
         viewModel = viewModel,
         onOpenStats = onOpenStats,
         onOpenSettings = onOpenSettings,
-        onOpenHistory = onOpenHistory
+        onOpenHistory = onOpenHistory,
+        onOpenCalibrate = onOpenCalibrate
     )
 }
 
@@ -110,7 +112,8 @@ fun MonitorScreen(
     viewModel: MonitorViewModel,
     onOpenStats: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenHistory: () -> Unit
+    onOpenHistory: () -> Unit,
+    onOpenCalibrate: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -231,9 +234,11 @@ fun MonitorScreen(
                     patientAlias = plan?.patientAlias ?: "Patient",
                     selectedModel = selectedModel,
                     showCameraActiveDot = sourceMode == InputSourceMode.CAMERA && isCameraActive,
+                    showAdjustCamera = sourceMode == InputSourceMode.CAMERA,
                     onOpenStats = onOpenStats,
                     onOpenHistory = onOpenHistory,
-                    onOpenSettings = onOpenSettings
+                    onOpenSettings = onOpenSettings,
+                    onOpenCalibrate = onOpenCalibrate
                 )
 
                 if (sourceMode == InputSourceMode.FAKE) {
@@ -308,7 +313,11 @@ fun MonitorScreen(
 
                 PostureStatusCard(
                     careState = careState,
-                    latestObservation = latestObservation
+                    latestObservation = latestObservation,
+                    showRecalibrate = sourceMode == InputSourceMode.CAMERA &&
+                        (careState.type == CareStateType.VIEW_LOST ||
+                            latestObservation?.posture?.isValid == false),
+                    onRecalibrateClick = onOpenCalibrate
                 )
 
                 CountdownCard(
@@ -346,6 +355,7 @@ fun MonitorScreen(
         if (careState.type == CareStateType.CHANGE_DETECTED && careState.detectedPosture != null) {
             ConfirmTurnDialog(
                 detectedPosture = careState.detectedPosture!!,
+                suggestedSide = careState.suggestedSide,
                 onConfirm = { chosen -> viewModel.confirm(chosen) },
                 onReject = { viewModel.reject() }
             )
@@ -374,9 +384,11 @@ private fun MonitorTopBar(
     patientAlias: String,
     selectedModel: SelectedModel,
     showCameraActiveDot: Boolean,
+    showAdjustCamera: Boolean,
     onOpenStats: () -> Unit,
     onOpenHistory: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenCalibrate: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -440,8 +452,29 @@ private fun MonitorTopBar(
                     }
                 }
             }
-            if (showCameraActiveDot) {
-                PulsingCameraIndicator()
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showAdjustCamera) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.7f)),
+                        modifier = Modifier.clickable(onClick = onOpenCalibrate)
+                    ) {
+                        Text(
+                            text = "Adjust camera",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = AmberAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                if (showCameraActiveDot) {
+                    PulsingCameraIndicator()
+                }
             }
         }
     }
@@ -573,7 +606,9 @@ private fun FakeInputPanel(
 @Composable
 private fun PostureStatusCard(
     careState: CareState,
-    latestObservation: PostureObservation?
+    latestObservation: PostureObservation?,
+    showRecalibrate: Boolean = false,
+    onRecalibrateClick: () -> Unit = {}
 ) {
     val shownPosture = latestObservation?.posture ?: careState.currentPosture
     val accent = postureColor(shownPosture)
@@ -639,6 +674,16 @@ private fun PostureStatusCard(
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
+
+            if (showRecalibrate) {
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onRecalibrateClick,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Recalibrate camera", color = AmberAccent, fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }
@@ -795,27 +840,36 @@ private fun MonitorActionButtons(
 @Composable
 private fun ConfirmTurnDialog(
     detectedPosture: Posture,
+    suggestedSide: Posture? = null,
     onConfirm: (Posture) -> Unit,
     onReject: () -> Unit
 ) {
-    var showSidePicker by remember(detectedPosture) {
+    val preferredSide = when {
+        detectedPosture == Posture.LEFT_SIDE || detectedPosture == Posture.RIGHT_SIDE -> detectedPosture
+        detectedPosture == Posture.SIDE &&
+            (suggestedSide == Posture.LEFT_SIDE || suggestedSide == Posture.RIGHT_SIDE) -> suggestedSide
+        else -> null
+    }
+    var showSidePicker by remember(detectedPosture, preferredSide) {
         mutableStateOf(detectedPosture == Posture.SIDE)
     }
-    var selectedSide by remember(detectedPosture) {
+    var selectedSide by remember(detectedPosture, preferredSide) {
         mutableStateOf(
-            when (detectedPosture) {
-                Posture.SUPINE, Posture.LEFT_SIDE, Posture.RIGHT_SIDE -> detectedPosture
+            when {
+                preferredSide != null -> preferredSide
+                detectedPosture == Posture.SUPINE -> Posture.SUPINE
                 else -> Posture.LEFT_SIDE
             }
         )
     }
 
+    val promptPosture = preferredSide ?: detectedPosture
     AlertDialog(
         onDismissRequest = {},
         containerColor = DeepTeal,
         title = {
             Text(
-                text = "Did you turn them to the ${sidePhrase(detectedPosture)}?",
+                text = "Did you turn them to the ${sidePhrase(promptPosture)}?",
                 style = MaterialTheme.typography.headlineSmall,
                 color = Color.White,
                 fontWeight = FontWeight.Bold
@@ -1117,8 +1171,8 @@ fun suggestedNextPosture(currentPosture: Posture, rotationOrder: List<Posture>):
 }
 
 private fun sidePhrase(posture: Posture): String = when (posture) {
-    Posture.LEFT_SIDE -> "Left side"
-    Posture.RIGHT_SIDE -> "Right side"
+    Posture.LEFT_SIDE -> "LEFT side"
+    Posture.RIGHT_SIDE -> "RIGHT side"
     Posture.SUPINE -> "Back"
     Posture.SIDE -> "side"
     else -> postureDisplayLabel(posture)

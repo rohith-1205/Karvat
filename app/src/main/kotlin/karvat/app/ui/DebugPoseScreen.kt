@@ -43,6 +43,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import karvat.app.camera.CameraConfigStore
 import karvat.app.camera.CameraController
+import karvat.app.data.AppPreferences
+import karvat.app.data.AppPreferencesStore
 import karvat.app.pose.MediaPipePoseEngine
 import karvat.app.pose.PostureModelLoader
 import karvat.app.ui.theme.AmberAccent
@@ -67,17 +69,23 @@ import kotlin.math.roundToInt
 @Composable
 fun DebugPoseRoute(
     configStore: CameraConfigStore,
+    preferencesStore: AppPreferencesStore? = null,
     onBack: () -> Unit
 ) {
     CameraAccessGate(onBack = onBack) {
-        DebugPoseScreen(configStore = configStore, onBack = onBack)
+        DebugPoseScreen(
+            configStore = configStore,
+            preferencesStore = preferencesStore,
+            onBack = onBack
+        )
     }
 }
 
-/** Full-screen live camera preview with skeleton, bed ROI, live posture card, and tuning features. */
+/** Full-screen live camera preview with skeleton, bed ROI, live posture card, and observable GPU toggle. */
 @Composable
 fun DebugPoseScreen(
     configStore: CameraConfigStore,
+    preferencesStore: AppPreferencesStore? = null,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -93,6 +101,9 @@ fun DebugPoseScreen(
     }
 
     val savedConfig by configStore.configFlow.collectAsState(initial = CameraConfig())
+    val prefsState = preferencesStore?.preferencesFlow?.collectAsState(initial = AppPreferences())
+    val persistedGpuError = prefsState?.value?.gpuBlockedMessage
+
     var useGpu by remember { mutableStateOf(false) }
     var sampleIntervalMs by remember { mutableLongStateOf(Config.SAMPLE_MS_DEMO) }
     var latestFrame by remember { mutableStateOf<PoseFrame?>(null) }
@@ -100,10 +111,27 @@ fun DebugPoseScreen(
     var showFeatures by remember { mutableStateOf(false) }
     val recentInferenceMs = remember { mutableStateListOf<Int>() }
 
-    val poseEngine = remember(useGpu) { MediaPipePoseEngine(context, useGpu = useGpu) }
+    val poseEngine = remember {
+        MediaPipePoseEngine(
+            context = context,
+            useGpu = false,
+            onGpuFallback = { reason ->
+                useGpu = false
+                if (preferencesStore != null) {
+                    scope.launch { preferencesStore.recordGpuFailure(reason) }
+                }
+            },
+            onError = { reason -> cameraError = reason }
+        )
+    }
+    val requestedBackend by poseEngine.requestedBackendFlow.collectAsState()
+    val activeBackend by poseEngine.activeBackendFlow.collectAsState()
+    val lastGpuError by poseEngine.lastGpuErrorFlow.collectAsState()
+
     val cameraController = remember(poseEngine, configStore) {
         CameraController(context, poseEngine, configStore)
     }
+    val previewFrameSize by cameraController.previewFrameSize.collectAsState()
     val loadedModelState = remember(context) { PostureModelLoader.loadFromAssets(context) }
     val rulePipeline = remember { PosturePipeline(RuleClassifier()) }
     val lrPipeline = remember(loadedModelState) {
@@ -111,7 +139,7 @@ fun DebugPoseScreen(
     }
     val previewView = remember {
         PreviewView(context).apply {
-            scaleType = PreviewView.ScaleType.FILL_CENTER
+            scaleType = PreviewView.ScaleType.FIT_CENTER
         }
     }
 
@@ -150,12 +178,16 @@ fun DebugPoseScreen(
         BedRoiOverlay(
             bedRoi = savedConfig.bedRoi,
             extraRotationDegrees = savedConfig.extraRotationDeg,
+            frameWidth = previewFrameSize.first,
+            frameHeight = previewFrameSize.second,
             modifier = Modifier.fillMaxSize()
         )
 
         PoseSkeletonOverlay(
             poses = latestFrame?.poses.orEmpty(),
             extraRotationDegrees = savedConfig.extraRotationDeg,
+            frameWidth = previewFrameSize.first,
+            frameHeight = previewFrameSize.second,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -173,7 +205,9 @@ fun DebugPoseScreen(
                     lrWarning = loadedModelState.warningMessage,
                     frame = latestFrame,
                     medianInferenceMs = medianOf(recentInferenceMs),
-                    backend = latestFrame?.backend ?: poseEngine.backend,
+                    requestedBackend = requestedBackend,
+                    activeBackend = activeBackend,
+                    gpuError = lastGpuError ?: persistedGpuError,
                     sampleIntervalMs = sampleIntervalMs,
                     savedConfig = savedConfig,
                     cameraError = cameraError
@@ -187,10 +221,17 @@ fun DebugPoseScreen(
             }
 
             ControlBar(
-                useGpu = useGpu,
+                requestedBackend = requestedBackend,
+                activeBackend = activeBackend,
                 sampleIntervalMs = sampleIntervalMs,
                 reportLeftRight = savedConfig.reportLeftRight,
-                onToggleBackend = { useGpu = !useGpu },
+                onToggleBackend = {
+                    val nextGpu = !useGpu
+                    latestFrame = null
+                    recentInferenceMs.clear()
+                    val switched = poseEngine.switchBackend(nextGpu)
+                    useGpu = nextGpu && switched
+                },
                 onToggleSampleRate = {
                     sampleIntervalMs = if (sampleIntervalMs == Config.SAMPLE_MS_DEMO) {
                         Config.SAMPLE_MS_CARE
@@ -217,7 +258,9 @@ private fun LivePostureCard(
     lrWarning: String?,
     frame: PoseFrame?,
     medianInferenceMs: Int,
-    backend: String,
+    requestedBackend: String,
+    activeBackend: String,
+    gpuError: String?,
     sampleIntervalMs: Long,
     savedConfig: CameraConfig,
     cameraError: String?
@@ -282,7 +325,7 @@ private fun LivePostureCard(
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "$backend · ${frame?.inferenceMs ?: 0} ms (med30: $medianInferenceMs ms) · Poses: ${frame?.poses?.size ?: 0}",
+                text = "Requested: $requestedBackend · Active: $activeBackend · ${frame?.inferenceMs ?: 0} ms (med30: $medianInferenceMs ms) · Poses: ${frame?.poses?.size ?: 0}",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -292,10 +335,20 @@ private fun LivePostureCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            if (gpuError != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = gpuError,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = AmberAccent,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
             if (cameraError != null) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Camera error: $cameraError",
+                    text = cameraError,
                     style = MaterialTheme.typography.bodyLarge,
                     color = CoralAlert
                 )
@@ -431,7 +484,8 @@ private fun CollapsibleFeaturePanel(
 
 @Composable
 private fun ControlBar(
-    useGpu: Boolean,
+    requestedBackend: String,
+    activeBackend: String,
     sampleIntervalMs: Long,
     reportLeftRight: Boolean,
     onToggleBackend: () -> Unit,
@@ -458,11 +512,11 @@ private fun ControlBar(
                 onClick = onToggleBackend,
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Mint,
+                    containerColor = if (activeBackend == MediaPipePoseEngine.BACKEND_GPU) Mint else AmberAccent,
                     contentColor = DarkInk
                 )
             ) {
-                Text(if (useGpu) "GPU" else "CPU")
+                Text("Req: $requestedBackend · Act: $activeBackend")
             }
         }
         Row(

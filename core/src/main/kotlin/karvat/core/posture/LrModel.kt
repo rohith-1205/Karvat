@@ -165,6 +165,7 @@ data class LrModel(
                 rulesMacroF1 = evalObj.optionalFloat("rules_macro_f1") ?: 0f,
                 lrBalancedAccLr = evalObj.optionalFloat("lr_balanced_acc_lr") ?: 0f,
                 reportLeftRight = evalObj.optionalBoolean("report_left_right") ?: false,
+                comparison = evalObj.optionalString("comparison") ?: "",
                 synthetic = topSynthetic || evalSynthetic,
                 modelVersion = evalObj.optionalString("model_version")
                     ?: root.optionalString("version")

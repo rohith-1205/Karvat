@@ -11,6 +11,7 @@ data class LrModelMeta(
     val rulesMacroF1: Float = 0f,
     val lrBalancedAccLr: Float = 0f,
     val reportLeftRight: Boolean = false,
+    val comparison: String = "",
     val synthetic: Boolean = false,
     val modelVersion: String = "",
     val isValid: Boolean = true

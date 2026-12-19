@@ -1,50 +1,70 @@
 # SYNTHETIC TEST REPORT (NOT REAL DATA) — Posture Model Evaluation
 
-> **Evaluation method:** Subject-held-out Leave-One-Subject-Out (LOSO) cross-validation across 4 subjects (2419 clean `SUPINE`/`LEFT`/`RIGHT` frames).
-> **Hyperparameter note:** Regularization `C` was selected from `{0.1, 1.0, 10.0}` using mean LOSO macro-F1 on the same folds (slightly optimistic).
+> **Evaluation method:** Subject-held-out Leave-One-Subject-Out (LOSO) cross-validation across 4 subjects (2493 `SUPINE`/`LEFT`/`RIGHT` frames, `trained_side_sign = 1`).
+> **Fair comparison used (`ModelPolicy`):** 3-class (`SUPINE` vs `LEFT_SIDE` vs `RIGHT_SIDE`) — Both RuleClassifier v0 and LR v1 reported left/right reliably (`report_left_right = true`). `lr_macro_f1 = 1.000` vs `rules_macro_f1 = 0.985`.
+> **Hyperparameter note:** Regularization `C` was selected from `{0.1, 1.0, 10.0}` using mean LOSO macro-F1 **on the same folds** (metrics may be slightly optimistic).
+
+## Dataset Accounting (Kept vs Excluded Rows)
+
+| Category | Rows | Notes |
+| --- | --- | --- |
+| Total CSV rows loaded | 3600 | All subjects & conditions |
+| Kept for training/eval: `quality=OK` | 2419 | Features present |
+| Kept for training/eval: `quality=LOW_CONFIDENCE` | 74 | Kept with features; Rules v0 baseline counts these as `UNCLEAR` (wrong) |
+| **Total kept for LOSO training/eval** | **2493** | `OK` + `LOW_CONFIDENCE` |
+| Excluded main-label (`NO_PERSON`) | 0 | No person picked in bed ROI |
+| Excluded main-label (`LOW_VISIBILITY`) | 387 | Core visibility below threshold |
+| Excluded main-label (`TOO_SMALL`) | 0 | Torso too small |
+| Excluded main-label (missing features) | 0 | Incomplete feature vector |
+| Excluded aside labels (for gate checks only) | 720 | `EMPTY_BED`: 240, `TRANSITION`: 240, `UNCLEAR_SET`: 240 |
 
 ## Hyperparameter Selection (`C`)
 
-| C | LOSO Macro-F1 |
+| C | LOSO 3-Class Macro-F1 |
 | --- | --- |
 | 0.1 | 1.000 |
 | 1.0 | 1.000 |
 | 10.0 | 1.000 |
 
-Chosen `C = 0.1`.
+Chosen `C = 0.1` (selected on the same LOSO folds).
 
 ## Subject-Held-Out Comparison: LR v1 vs RuleClassifier v0
 
+Fair comparison exported to `ModelPolicy`: **3-class (`SUPINE` vs `LEFT_SIDE` vs `RIGHT_SIDE`)** (`3class`).
+
 | Metric | LR v1 (LOSO) | RuleClassifier v0 |
 | --- | --- | --- |
-| Frame-level Accuracy | 1.000 | 1.000 |
-| Frame-level Macro-F1 | 1.000 | 1.000 |
-| Clip-level Majority-Vote Accuracy | 1.000 | 1.000 |
-| Clip-level Majority-Vote Macro-F1 | 1.000 | 1.000 |
-| 2-Class (`SUPINE` vs `SIDE`) Macro-F1 | 1.000 | 1.000 |
-| `LEFT_SIDE` vs `RIGHT_SIDE` Balanced Acc | 1.000 | 1.000 |
+| Frame-level 2-Class (`SUPINE` vs `SIDE`) Accuracy | 1.000 | 0.970 |
+| Frame-level 2-Class (`SUPINE` vs `SIDE`) Macro-F1 | 1.000 | 0.983 |
+| Frame-level 3-Class Accuracy | 1.000 | 0.970 |
+| Frame-level 3-Class Macro-F1 | 1.000 | 0.985 |
+| Clip-level Majority-Vote 2-Class Accuracy | 1.000 | 1.000 |
+| Clip-level Majority-Vote 2-Class Macro-F1 | 1.000 | 1.000 |
+| Clip-level Majority-Vote 3-Class Accuracy | 1.000 | 1.000 |
+| Clip-level Majority-Vote 3-Class Macro-F1 | 1.000 | 1.000 |
+| `LEFT_SIDE` vs `RIGHT_SIDE` Balanced Acc (LR side guess) | 1.000 | 0.977 |
 
-**Left/Right reliability decision:** `reportLeftRight = true` (LR balanced accuracy `1.000`, threshold `0.85`).
-**Preferred model:** `lr_v1`.
+**LR side-guess quality (caregiver suggestion, always reported):** balanced accuracy `1.000` (`report_left_right = true`, gate threshold `0.85`).
+**Preferred model (`3class` fair macro-F1):** `lr_v1`.
 
 ### Per-Class Precision & Recall (LR v1, LOSO)
 
 | Class | Precision | Recall | F1 | Support |
 | --- | --- | --- | --- | --- |
-| SUPINE | 1.000 | 1.000 | 1.000 | 830 |
-| LEFT_SIDE | 1.000 | 1.000 | 1.000 | 794 |
-| RIGHT_SIDE | 1.000 | 1.000 | 1.000 | 795 |
+| SUPINE | 1.000 | 1.000 | 1.000 | 866 |
+| LEFT_SIDE | 1.000 | 1.000 | 1.000 | 810 |
+| RIGHT_SIDE | 1.000 | 1.000 | 1.000 | 817 |
 
 ![LOSO Confusion Matrix](confusion_matrix.png)
 
-### Accuracy by Lighting and Cover
+### Accuracy by Lighting and Cover (3class)
 
-| Condition | Rows | LR v1 Acc | RuleClassifier v0 Acc |
+| Condition | Rows | LR v1 Acc (3class) | RuleClassifier v0 Acc (3class) |
 | --- | --- | --- | --- |
-| light=NORMAL | 1731 | 1.000 | 1.000 |
-| light=DIM | 688 | 1.000 | 1.000 |
-| cover=NONE | 1389 | 1.000 | 1.000 |
-| cover=SHEET | 704 | 1.000 | 1.000 |
+| light=NORMAL | 1773 | 1.000 | 0.976 |
+| light=DIM | 720 | 1.000 | 0.956 |
+| cover=NONE | 1440 | 1.000 | 0.965 |
+| cover=SHEET | 720 | 1.000 | 0.978 |
 
 ## Quality Gate Evaluation (Aside Rows)
 
@@ -80,18 +100,18 @@ Recommended `MIN_CONFIDENCE = 0.50`.
 
 | Threshold (`f1`) | 2-Class Acc | 2-Class Macro-F1 |
 | --- | --- | --- |
-| 0.30 | 0.741 | 0.740 |
-| 0.35 | 0.918 | 0.913 |
-| 0.40 | 0.991 | 0.990 |
-| 0.45 | 1.000 | 1.000 |
+| 0.30 | 0.734 | 0.733 |
+| 0.35 | 0.906 | 0.901 |
+| 0.40 | 0.979 | 0.977 |
+| 0.45 | 0.996 | 0.995 |
 | 0.50 | 1.000 | 1.000 |
-| 0.55 | 1.000 | 1.000 |
-| 0.60 | 0.990 | 0.989 |
-| 0.65 | 0.949 | 0.941 |
-| 0.70 | 0.875 | 0.845 |
-| 0.75 | 0.777 | 0.687 |
+| 0.55 | 0.996 | 0.996 |
+| 0.60 | 0.976 | 0.973 |
+| 0.65 | 0.936 | 0.926 |
+| 0.70 | 0.864 | 0.832 |
+| 0.75 | 0.769 | 0.676 |
 
-Best `SUPINE_SHOULDER_WIDTH = 0.45` (macro-F1 `1.000`).
+Best `SUPINE_SHOULDER_WIDTH = 0.50` (macro-F1 `1.000`).
 
 ### `MIN_CORE_VIS` Sweep (`f10`)
 
