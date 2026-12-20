@@ -17,15 +17,26 @@ data class BedRoi(
         x in left..right && y in top..bottom
 }
 
-/** Saved camera orientation, free 4-corner bed quad, side sign, and optional 3D supine reference. */
+/** Saved camera orientation, free 4-corner bed quad, side sign, and optional 3D references. */
 data class CameraConfig(
     val bedQuad: BedQuad = BedQuad.FULL_FRAME,
     val extraRotationDeg: Int = 0,
+    /** Derived sign of leftRollRefDeg when recorded; retained for legacy & LR model compatibility. */
     val sideSign: Int = 1,
     val reportLeftRight: Boolean = false,
     /** Calibrated chest normal recorded while the patient lies supine (for Rules v1 3D). */
-    val supineNormalRef: Vec3? = null
+    val supineNormalRef: Vec3? = null,
+    /** Calibrated signed roll angle (deg) recorded while the patient lies on their LEFT side. */
+    val leftRollRefDeg: Float? = null,
+    /** Calibrated signed roll angle (deg) recorded while the patient lies on their RIGHT side. */
+    val rightRollRefDeg: Float? = null
 ) {
+    /** True when both LEFT and RIGHT side roll references have been calibrated for this phone/bed. */
+    fun hasBothSideRefs(): Boolean = leftRollRefDeg != null && rightRollRefDeg != null
+
+    /** True when at least one side roll reference is recorded (enables nearest-reference mode). */
+    fun hasAnySideRef(): Boolean = leftRollRefDeg != null || rightRollRefDeg != null
+
     init {
         require(
             extraRotationDeg == 0 ||

@@ -116,4 +116,34 @@ object PostureConfig {
 
     /** Normalized hip-midpoint jump above which the stabilizer resets for a new patient (starting value — tune on real blanket clips). */
     const val PATIENT_MATCH_MAX_DIST = 0.25f
+
+    /** Minimum head landmark min(visibility, presence) required for faceFront sign verification. */
+    const val MIN_HEAD_VIS_PRES = 0.30f
+
+    /** If dot(chestNormal, faceFront) < this value, flip chestNormal to fix L/R landmark swap. */
+    const val FACE_FRONT_FLIP_DOT_THRESHOLD = -0.20f
+
+    /** Maximum circular distance (deg) to the nearest calibrated reference posture. */
+    const val REF_MAX_DIST_DEG = 40f
+
+    /** Minimum margin (deg) between the second-nearest and nearest reference posture. */
+    const val REF_MARGIN_DEG = 20f
+
+    /** Hysteresis hold distance (deg) to keep the previous stable class between references. */
+    const val REF_HOLD_DIST_DEG = 55f
+
+    /** Minimum |roll| (deg) accepted when recording a LEFT or RIGHT reference in Step 4. */
+    const val REF_MIN_SIDE_ANGLE_DEG = 40f
+
+    /** Minimum circular separation (deg) between LEFT and RIGHT references to avoid ambiguity. */
+    const val REF_MIN_SIDE_SEPARATION_DEG = 70f
+
+    /** Minimum distinct timestamped frames required to record a side reference in Step 4. */
+    const val CALIBRATION_SIDE_MIN_SAMPLES = 6
+
+    /** Minimum monotonic duration (ms) spanned by Step 4 side-recording frames. */
+    const val CALIBRATION_SIDE_MIN_DURATION_MS = 3_000L
+
+    /** Maximum circular std-dev (deg) allowed when recording a side reference in Step 4. */
+    const val CALIBRATION_SIDE_MAX_STD_DEG = 15f
 }

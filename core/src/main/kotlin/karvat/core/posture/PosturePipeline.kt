@@ -22,7 +22,13 @@ data class PostureEvaluation(
     val bufferSize: Int = 0,
     val consecutiveInvalid: Int = 0,
     val unclearReason: String? = null,
-    val coreMinVisPres: Float? = null
+    val coreMinVisPres: Float? = null,
+    val normalFlipped: Boolean = false,
+    val headVisPres: Float = 0f,
+    val nearestRefName: String? = null,
+    val distSupineDeg: Float? = null,
+    val distLeftDeg: Float? = null,
+    val distRightDeg: Float? = null
 )
 
 /**
@@ -176,7 +182,9 @@ class PosturePipeline(
                 monotonicTimeMs = frame.timeMs,
                 sideSign = config.sideSign,
                 reportLeftRight = config.reportLeftRight,
-                hasSupineRef = true
+                hasSupineRef = true,
+                leftRollRefDeg = config.leftRollRefDeg,
+                rightRollRefDeg = config.rightRollRefDeg
             )
             val suggestedSide = if (stabilized.posture.isValid) stabilized.suggestedSide else null
             return PostureEvaluation(
@@ -198,7 +206,13 @@ class PosturePipeline(
                 bufferSize = stabilized.bufferSize,
                 consecutiveInvalid = stabilized.consecutiveInvalid,
                 unclearReason = stabilized.reason,
-                coreMinVisPres = coreMinVisPres
+                coreMinVisPres = coreMinVisPres,
+                normalFlipped = features.normalFlipped,
+                headVisPres = features.headVisPres,
+                nearestRefName = stabilized.nearestRefName,
+                distSupineDeg = stabilized.distSupineDeg,
+                distLeftDeg = stabilized.distLeftDeg,
+                distRightDeg = stabilized.distRightDeg
             )
         }
 

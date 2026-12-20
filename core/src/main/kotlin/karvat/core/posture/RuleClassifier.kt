@@ -28,6 +28,22 @@ class RuleClassifier : PostureClassifier {
     }
 
     private fun classify3dRoll(f: Features, config: CameraConfig): ClassificationResult {
+        // When side roll references are recorded, share the exact same nearest-reference rule
+        // used by PostureStabilizer so per-frame and smoothed labels always agree.
+        if (config.hasAnySideRef()) {
+            val decision = RollReferenceClassifier.classify(
+                rollDeg = f.rollDeg,
+                leftRefDeg = config.leftRollRefDeg,
+                rightRefDeg = config.rightRollRefDeg,
+                reportLeftRight = config.reportLeftRight
+            )
+            return ClassificationResult(
+                posture = decision.posture,
+                confidence = decision.confidence,
+                suggestedSide = decision.suggestedSide
+            )
+        }
+
         val absRoll = abs(f.rollDeg)
 
         if (absRoll <= PostureConfig.ROLL_SUPINE_MAX_DEG) {

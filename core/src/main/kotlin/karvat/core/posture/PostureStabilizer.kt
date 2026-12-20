@@ -23,7 +23,11 @@ data class StabilizedResult(
     val circularStdDeg: Float?,
     val bufferSize: Int,
     val consecutiveInvalid: Int,
-    val isStale: Boolean
+    val isStale: Boolean,
+    val nearestRefName: String? = null,
+    val distSupineDeg: Float? = null,
+    val distLeftDeg: Float? = null,
+    val distRightDeg: Float? = null
 )
 
 /**
@@ -105,7 +109,9 @@ class PostureStabilizer(
         monotonicTimeMs: Long,
         sideSign: Int,
         reportLeftRight: Boolean,
-        hasSupineRef: Boolean
+        hasSupineRef: Boolean,
+        leftRollRefDeg: Float? = null,
+        rightRollRefDeg: Float? = null
     ): StabilizedResult {
         synchronized(lock) {
             if (isMonotonicGapStaleLocked(monotonicTimeMs)) {
@@ -176,7 +182,9 @@ class PostureStabilizer(
                 medoid = medoid,
                 stdDeg = stdDeg,
                 sideSign = sideSign,
-                reportLeftRight = reportLeftRight
+                reportLeftRight = reportLeftRight,
+                leftRollRefDeg = leftRollRefDeg,
+                rightRollRefDeg = rightRollRefDeg
             )
         }
     }
@@ -185,8 +193,50 @@ class PostureStabilizer(
         medoid: Float,
         stdDeg: Float,
         sideSign: Int,
-        reportLeftRight: Boolean
+        reportLeftRight: Boolean,
+        leftRollRefDeg: Float? = null,
+        rightRollRefDeg: Float? = null
     ): StabilizedResult {
+        if (leftRollRefDeg != null || rightRollRefDeg != null) {
+            val prevPosture = when (previousStableClass) {
+                StableClass.SUPINE -> Posture.SUPINE
+                StableClass.LEFT_SIDE -> Posture.LEFT_SIDE
+                StableClass.RIGHT_SIDE -> Posture.RIGHT_SIDE
+                null -> null
+            }
+            val decision = RollReferenceClassifier.classify(
+                rollDeg = medoid,
+                leftRefDeg = leftRollRefDeg,
+                rightRefDeg = rightRollRefDeg,
+                reportLeftRight = reportLeftRight,
+                previousStableClass = prevPosture
+            )
+            if (decision.posture.isValid) {
+                previousStableClass = when (decision.suggestedSide ?: decision.posture) {
+                    Posture.SUPINE -> StableClass.SUPINE
+                    Posture.LEFT_SIDE -> StableClass.LEFT_SIDE
+                    Posture.RIGHT_SIDE -> StableClass.RIGHT_SIDE
+                    else -> previousStableClass
+                }
+            }
+            return StabilizedResult(
+                posture = decision.posture,
+                confidence = decision.confidence,
+                quality = decision.quality,
+                suggestedSide = decision.suggestedSide,
+                reason = decision.reason,
+                medoidRollDeg = medoid,
+                circularStdDeg = stdDeg,
+                bufferSize = buffer.size,
+                consecutiveInvalid = consecutiveInvalid,
+                isStale = false,
+                nearestRefName = decision.nearestRefName,
+                distSupineDeg = decision.distSupineDeg,
+                distLeftDeg = decision.distLeftDeg,
+                distRightDeg = decision.distRightDeg
+            )
+        }
+
         val absMedoid = abs(medoid)
 
         if (absMedoid <= PostureConfig.ROLL_SUPINE_MAX_DEG) {

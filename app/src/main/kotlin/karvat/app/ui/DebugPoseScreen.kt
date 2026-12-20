@@ -356,6 +356,19 @@ private fun LivePostureCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontFamily = FontFamily.Monospace
                 )
+                val refDistParts = buildList {
+                    ruleEvaluation.distSupineDeg?.let { add("B:${it.roundToInt()}°") }
+                    ruleEvaluation.distLeftDeg?.let { add("L:${it.roundToInt()}°") }
+                    ruleEvaluation.distRightDeg?.let { add("R:${it.roundToInt()}°") }
+                }.joinToString(" ")
+                val flipLabel = if (ruleEvaluation.normalFlipped) "yes" else "no"
+                val headVisText = "%.2f".format(ruleEvaluation.headVisPres)
+                Text(
+                    text = "Nearest: ${ruleEvaluation.nearestRefName ?: "--"} ${if (refDistParts.isNotEmpty()) "($refDistParts)" else ""} · normalFlipped: $flipLabel · headVis: $headVisText",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (ruleEvaluation.normalFlipped) AmberAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontFamily = FontFamily.Monospace
+                )
                 if (ruleEvaluation.unclearReason != null) {
                     Text(
                         text = "UNCLEAR reason: ${ruleEvaluation.unclearReason}",

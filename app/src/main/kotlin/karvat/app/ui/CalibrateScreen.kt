@@ -53,6 +53,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import karvat.app.camera.CameraConfigStore
 import karvat.app.camera.CameraController
+import karvat.app.platform.Speaker
 import karvat.app.pose.MediaPipePoseEngine
 import karvat.app.ui.theme.AmberAccent
 import karvat.app.ui.theme.DarkInk
@@ -68,12 +69,13 @@ import karvat.core.posture.BedQuadGrab
 import karvat.core.posture.CameraConfig
 import karvat.core.posture.FittedRect
 import karvat.core.posture.FrameMapping
-import karvat.core.posture.LeftSideCalibrationCheck
 import karvat.core.posture.PersonPicker
 import karvat.core.posture.PoseLandmarkIndex
 import karvat.core.posture.PostureConfig
 import karvat.core.posture.PostureEvaluation
 import karvat.core.posture.PosturePipeline
+import karvat.core.posture.SidePositionRecorder
+import karvat.core.posture.SideRecordingProgress
 import karvat.core.posture.TorsoOrientation
 import karvat.core.posture.Vec3
 import kotlinx.coroutines.delay
@@ -86,7 +88,12 @@ private enum class CalibrationStep(val number: Int, val title: String) {
     PLACE_PHONE(1, "Place the phone"),
     MARK_BED(2, "Mark the bed"),
     CAPTURE_BACK(3, "Lie on your BACK"),
-    CHECK_LEFT(4, "Turn onto your LEFT side")
+    CHECK_LEFT(4, "Record each position")
+}
+
+private enum class SideTarget {
+    LEFT,
+    RIGHT
 }
 
 /** Entry point for bedside calibration: handles camera permission before opening the wizard. */
@@ -146,12 +153,26 @@ fun CalibrateScreen(
     var captureProgress by remember { mutableStateOf(0f) }
     var captureSamples by remember { mutableStateOf<List<Vec3>>(emptyList()) }
     var captureStatus by remember { mutableStateOf<String?>(null) }
+    var activeSideTarget by remember { mutableStateOf(SideTarget.LEFT) }
+    var recordingSide by remember { mutableStateOf<SideTarget?>(null) }
+    var countdownValue by remember { mutableStateOf(0) }
+    var sideProgress by remember { mutableStateOf<SideRecordingProgress?>(null) }
+    var showAdvancedSwap by remember { mutableStateOf(false) }
+    var showTestPanel by remember { mutableStateOf(false) }
+    var testedBack by remember { mutableStateOf(false) }
+    var testedLeft by remember { mutableStateOf(false) }
+    var testedRight by remember { mutableStateOf(false) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val latestFrameState by rememberUpdatedState(latestFrame)
     val draftConfigState by rememberUpdatedState(draftConfig)
     val posturePipeline = remember { PosturePipeline() }
-    val leftSideCheck = remember { LeftSideCalibrationCheck() }
+    val sideRecorder = remember { SidePositionRecorder() }
+    val offlineSpeaker = remember(context) { Speaker(context) }
+
+    DisposableEffect(offlineSpeaker) {
+        onDispose { offlineSpeaker.release() }
+    }
 
     if (runningClockDueAtMs != null) {
         LaunchedEffect(runningClockDueAtMs) {
@@ -163,20 +184,25 @@ fun CalibrateScreen(
     }
 
     // Averages chest normals over ~3 seconds while the patient lies on their back.
+    // Deduplicates by frame monotonic timestamp so repeated Compose ticks never inflate the count.
     LaunchedEffect(isCapturingBack) {
         if (!isCapturingBack) return@LaunchedEffect
         val collected = mutableListOf<Vec3>()
+        var lastTimestampMs: Long? = null
         val stepDelayMs = 150L
         val totalSteps = (PostureConfig.CALIBRATION_CAPTURE_MS / stepDelayMs).toInt().coerceAtLeast(1)
         captureStatus = "Hold still on your back..."
         for (tick in 1..totalSteps) {
             val frame = latestFrameState
-            val worldPose = frame?.let { f ->
-                val pickedIdx = PersonPicker.pickIndex(f.poses, draftConfigState.bedQuad, f.worldPoses)
-                pickedIdx?.let { f.worldPoses.getOrNull(it) }
-            }
-            if (worldPose != null && TorsoOrientation.hasUsableVisibility(worldPose)) {
-                TorsoOrientation.chestNormal(worldPose)?.let { collected.add(it) }
+            if (frame != null && frame.timeMs != lastTimestampMs) {
+                lastTimestampMs = frame.timeMs
+                val worldPose = run {
+                    val pickedIdx = PersonPicker.pickIndex(frame.poses, draftConfigState.bedQuad, frame.worldPoses)
+                    pickedIdx?.let { frame.worldPoses.getOrNull(it) }
+                }
+                if (worldPose != null && TorsoOrientation.hasUsableVisibility(worldPose)) {
+                    TorsoOrientation.chestNormal(worldPose)?.let { collected.add(it) }
+                }
             }
             captureSamples = collected.toList()
             captureProgress = tick.toFloat() / totalSteps.toFloat()
@@ -186,7 +212,7 @@ fun CalibrateScreen(
         if (avg != null) {
             draftConfig = draftConfig.copy(supineNormalRef = avg)
             posturePipeline.onCalibrationChanged()
-            leftSideCheck.reset()
+            sideRecorder.reset()
             onCalibrationChanged()
             captureStatus = "Captured (${collected.size} frames)"
         } else {
@@ -238,17 +264,93 @@ fun CalibrateScreen(
         }
     }
 
-    // Feed each fresh monotonic frame into LeftSideCalibrationCheck while on Step 4.
-    LaunchedEffect(step, latestFrame) {
-        if (step != CalibrationStep.CHECK_LEFT) {
-            leftSideCheck.reset()
-            return@LaunchedEffect
+    // Step 4: 3-2-1 countdown (spoken offline + on screen), then auto-save once steady.
+    LaunchedEffect(recordingSide) {
+        val target = recordingSide ?: return@LaunchedEffect
+        sideRecorder.reset()
+        sideProgress = null
+        captureStatus = null
+        for (count in listOf(3, 2, 1)) {
+            countdownValue = count
+            offlineSpeaker.speakNotice("$count")
+            delay(900L)
         }
-        val frame = latestFrame ?: return@LaunchedEffect
-        val eval = sideEvaluation
-        val roll = eval?.features?.takeIf { it.hasRoll }?.rollDeg
-        val minVisPres = eval?.coreMinVisPres ?: 0f
-        leftSideCheck.offer(rollDeg = roll, coreMinVisPres = minVisPres, monotonicTimeMs = frame.timeMs)
+        countdownValue = 0
+        offlineSpeaker.speakNotice("Hold still")
+
+        val otherRef = if (target == SideTarget.LEFT) {
+            draftConfigState.rightRollRefDeg
+        } else {
+            draftConfigState.leftRollRefDeg
+        }
+        val deadlineMs = System.currentTimeMillis() + 10_000L
+        var saved = false
+        while (System.currentTimeMillis() < deadlineMs && recordingSide == target) {
+            val frame = latestFrameState
+            if (frame != null) {
+                val eval = posturePipeline.evaluate(frame, draftConfigState.copy(reportLeftRight = true))
+                val roll = eval.features?.takeIf { it.hasRoll }?.rollDeg
+                val visPres = eval.coreMinVisPres ?: 0f
+                val progress = sideRecorder.offer(
+                    rollDeg = roll,
+                    coreMinVisPres = visPres,
+                    monotonicTimeMs = frame.timeMs,
+                    otherSideRefDeg = otherRef
+                )
+                sideProgress = progress
+                if (progress.accepted && progress.savedRefDeg != null) {
+                    val savedAngle = progress.savedRefDeg!!
+                    val nextConfig = if (target == SideTarget.LEFT) {
+                        draftConfigState.copy(
+                            leftRollRefDeg = savedAngle,
+                            sideSign = if (savedAngle >= 0f) 1 else -1
+                        )
+                    } else {
+                        draftConfigState.copy(rightRollRefDeg = savedAngle)
+                    }
+                    // Auto-enable Report Left/Right once both distinct sides are recorded.
+                    val autoReady = nextConfig.hasBothSideRefs()
+                    draftConfig = if (autoReady) {
+                        nextConfig.copy(reportLeftRight = true)
+                    } else {
+                        nextConfig
+                    }
+                    posturePipeline.onCalibrationChanged()
+                    onCalibrationChanged()
+                    val label = if (target == SideTarget.LEFT) "Left" else "Right"
+                    captureStatus = if (autoReady) {
+                        "Left/right ready ✓ (${SidePositionRecorder.formatAngleLabel(label, savedAngle)})"
+                    } else {
+                        "${SidePositionRecorder.formatAngleLabel(label, savedAngle)} saved"
+                    }
+                    if (autoReady) {
+                        offlineSpeaker.speakNotice("Left and right ready")
+                    } else {
+                        offlineSpeaker.speakNotice("$label side saved")
+                    }
+                    saved = true
+                    break
+                }
+            }
+            delay(150L)
+        }
+        if (!saved && recordingSide == target) {
+            val finalEval = sideRecorder.evaluate(otherSideRefDeg = otherRef)
+            sideProgress = finalEval
+            captureStatus = finalEval.errorMessage
+        }
+        recordingSide = null
+    }
+
+    // Tick checklist in "Test it" panel when the patient hits Back / Left / Right live.
+    LaunchedEffect(showTestPanel, sideEvaluation?.observation?.posture) {
+        if (!showTestPanel) return@LaunchedEffect
+        when (sideEvaluation?.observation?.posture) {
+            Posture.SUPINE -> testedBack = true
+            Posture.LEFT_SIDE -> testedLeft = true
+            Posture.RIGHT_SIDE -> testedRight = true
+            else -> Unit
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -326,6 +428,16 @@ fun CalibrateScreen(
                     cameraError = cameraError,
                     extraRotationDeg = draftConfig.extraRotationDeg,
                     hasSupineRef = draftConfig.supineNormalRef != null,
+                    leftRollRefDeg = draftConfig.leftRollRefDeg,
+                    rightRollRefDeg = draftConfig.rightRollRefDeg,
+                    activeSideTarget = activeSideTarget,
+                    recordingSide = recordingSide,
+                    countdownValue = countdownValue,
+                    sideProgress = sideProgress,
+                    showTestPanel = showTestPanel,
+                    testedBack = testedBack,
+                    testedLeft = testedLeft,
+                    testedRight = testedRight,
                     isCapturingBack = isCapturingBack,
                     captureProgress = captureProgress,
                     captureStatus = captureStatus
@@ -337,6 +449,10 @@ fun CalibrateScreen(
                 draftConfig = draftConfig,
                 isSaving = isSaving,
                 isCapturingBack = isCapturingBack,
+                activeSideTarget = activeSideTarget,
+                recordingSide = recordingSide,
+                showTestPanel = showTestPanel,
+                showAdvancedSwap = showAdvancedSwap,
                 onRotate = {
                     val nextRotation = (draftConfig.extraRotationDeg + 90) % 360
                     cameraController.setExtraRotationDegrees(nextRotation)
@@ -357,23 +473,38 @@ fun CalibrateScreen(
                     captureSamples = emptyList()
                     isCapturingBack = true
                 },
-                onCheckLeftSide = {
-                    val nowMono = latestFrame?.timeMs ?: 0L
-                    val result = leftSideCheck.evaluate(nowMono)
-                    val suggestedSign = result.suggestedSideSign
-                    if (result.accepted && suggestedSign != null) {
-                        draftConfig = draftConfig.copy(sideSign = suggestedSign)
-                        posturePipeline.onCalibrationChanged()
-                        onCalibrationChanged()
-                    }
-                    captureStatus = result.message
+                onSelectSideTarget = { target ->
+                    activeSideTarget = target
+                    recordingSide = null
+                    sideProgress = null
+                    captureStatus = null
                 },
+                onStartRecordSide = { target ->
+                    activeSideTarget = target
+                    showTestPanel = false
+                    recordingSide = target
+                },
+                onToggleTestPanel = {
+                    showTestPanel = !showTestPanel
+                    if (showTestPanel) {
+                        testedBack = false
+                        testedLeft = false
+                        testedRight = false
+                    }
+                },
+                onToggleAdvancedSwap = { showAdvancedSwap = !showAdvancedSwap },
                 onFlipSide = {
-                    draftConfig = draftConfig.copy(sideSign = -draftConfig.sideSign)
+                    val swappedLeft = draftConfig.rightRollRefDeg
+                    val swappedRight = draftConfig.leftRollRefDeg
+                    draftConfig = draftConfig.copy(
+                        sideSign = -draftConfig.sideSign,
+                        leftRollRefDeg = swappedLeft,
+                        rightRollRefDeg = swappedRight
+                    )
                     posturePipeline.onCalibrationChanged()
-                    leftSideCheck.reset()
+                    sideRecorder.reset()
                     onCalibrationChanged()
-                    captureStatus = "Swapped left/right (${if (draftConfig.sideSign > 0) "+1" else "-1"})"
+                    captureStatus = "Swapped left and right references"
                 },
                 onToggleReportLeftRight = { enabled ->
                     draftConfig = draftConfig.copy(reportLeftRight = enabled)
@@ -433,6 +564,16 @@ private fun CalibrationHeaderCard(
     cameraError: String?,
     extraRotationDeg: Int,
     hasSupineRef: Boolean,
+    leftRollRefDeg: Float?,
+    rightRollRefDeg: Float?,
+    activeSideTarget: SideTarget,
+    recordingSide: SideTarget?,
+    countdownValue: Int,
+    sideProgress: SideRecordingProgress?,
+    showTestPanel: Boolean,
+    testedBack: Boolean,
+    testedLeft: Boolean,
+    testedRight: Boolean,
     isCapturingBack: Boolean,
     captureProgress: Float,
     captureStatus: String?
@@ -484,6 +625,16 @@ private fun CalibrationHeaderCard(
                 CalibrationStep.CHECK_LEFT -> SideCheckHeaderSection(
                     sideEvaluation = sideEvaluation,
                     hasSupineRef = hasSupineRef,
+                    leftRollRefDeg = leftRollRefDeg,
+                    rightRollRefDeg = rightRollRefDeg,
+                    activeSideTarget = activeSideTarget,
+                    recordingSide = recordingSide,
+                    countdownValue = countdownValue,
+                    sideProgress = sideProgress,
+                    showTestPanel = showTestPanel,
+                    testedBack = testedBack,
+                    testedLeft = testedLeft,
+                    testedRight = testedRight,
                     statusNote = captureStatus
                 )
             }
@@ -600,63 +751,128 @@ private fun VisibilityMeterSection(coreVis: Float) {
 private fun SideCheckHeaderSection(
     sideEvaluation: PostureEvaluation?,
     hasSupineRef: Boolean,
+    leftRollRefDeg: Float?,
+    rightRollRefDeg: Float?,
+    activeSideTarget: SideTarget,
+    recordingSide: SideTarget?,
+    countdownValue: Int,
+    sideProgress: SideRecordingProgress?,
+    showTestPanel: Boolean,
+    testedBack: Boolean,
+    testedLeft: Boolean,
+    testedRight: Boolean,
     statusNote: String?
 ) {
     val observation = sideEvaluation?.observation
     val features = sideEvaluation?.features
-    val rawGuess = observation?.suggestedSide ?: observation?.posture ?: Posture.NO_PERSON
-    val badgeColor = postureColor(rawGuess)
-    val confPct = ((observation?.confidence ?: 0f) * 100f).roundToInt()
-    val rollText = if (features != null && features.hasRoll) {
-        "${features.rollDeg.roundToInt()}°"
-    } else {
-        "2D fallback"
+    val bothReady = leftRollRefDeg != null && rightRollRefDeg != null
+
+    // 3-row checklist: Back (from step 3) · Patient's LEFT · Patient's RIGHT.
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = "${if (hasSupineRef) "✓" else "○"} Back ${if (hasSupineRef) "(saved)" else "(not captured)"}",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (hasSupineRef) Mint else AmberAccent,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = "${if (leftRollRefDeg != null) "✓" else "○"} Patient's LEFT side${leftRollRefDeg?.let { " · Left: ${it.roundToInt()}°" }.orEmpty()}",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (leftRollRefDeg != null) Mint else Color.White,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = "${if (rightRollRefDeg != null) "✓" else "○"} Patient's RIGHT side${rightRollRefDeg?.let { " · Right: ${it.roundToInt()}°" }.orEmpty()}",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (rightRollRefDeg != null) Mint else Color.White,
+            fontWeight = FontWeight.Bold
+        )
     }
 
-    Text(
-        text = if (hasSupineRef) {
-            "Turn onto your LEFT side, then tap Check to set side sign"
-        } else {
-            "Lie on your LEFT side (2D mode — no 3D reference saved)"
-        },
-        style = MaterialTheme.typography.titleMedium,
-        color = Color.White,
-        fontWeight = FontWeight.Bold
-    )
     Spacer(modifier = Modifier.height(8.dp))
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = badgeColor.copy(alpha = 0.22f),
-        border = BorderStroke(1.5.dp, badgeColor)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+
+    if (showTestPanel) {
+        val livePosture = observation?.posture ?: Posture.NO_PERSON
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = postureColor(livePosture).copy(alpha = 0.22f),
+            border = BorderStroke(1.5.dp, postureColor(livePosture))
         ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Live: ${postureDisplayLabel(livePosture)}",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = postureColor(livePosture),
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = "Ask the patient to go Back → Left → Right:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White
+                )
+                Text(
+                    text = "Back ${if (testedBack) "✓" else "○"}   Left ${if (testedLeft) "✓" else "○"}   Right ${if (testedRight) "✓" else "○"}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Mint,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    } else {
+        val instruction = if (activeSideTarget == SideTarget.LEFT) {
+            "Roll the patient onto THEIR LEFT side — their left shoulder down on the mattress. (The patient's left, not yours.)"
+        } else {
+            "Roll the patient onto THEIR RIGHT side — their right shoulder down on the mattress. (The patient's right, not yours.)"
+        }
+        Text(
+            text = instruction,
+            style = MaterialTheme.typography.bodyLarge,
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold
+        )
+
+        if (countdownValue > 0) {
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "${rawGuess.name} · roll $rollText",
-                style = MaterialTheme.typography.titleMedium,
-                color = badgeColor,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                text = "Starting in $countdownValue...",
+                style = MaterialTheme.typography.headlineMedium,
+                color = AmberAccent,
+                fontWeight = FontWeight.ExtraBold
             )
+        } else if (recordingSide != null || sideProgress != null) {
+            val tiltDeg = sideProgress?.liveRollDeg ?: features?.takeIf { it.hasRoll }?.rollDeg
+            val tiltText = tiltDeg?.let { "${it.roundToInt()}°" } ?: "--"
+            val steadyMark = if (sideProgress?.isSteady == true) "✓" else "…"
+            val visibleMark = if (sideProgress?.isBodyVisible == true) "✓" else "…"
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = if (observation != null) "$confPct% (${observation.quality.name})" else "--",
+                text = "Seeing: tilt $tiltText · steady $steadyMark · body visible $visibleMark",
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface
+                color = Mint,
+                fontWeight = FontWeight.Bold
             )
         }
+    }
+
+    if (bothReady && statusNote == null) {
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "Left/right ready ✓",
+            style = MaterialTheme.typography.labelLarge,
+            color = Mint,
+            fontWeight = FontWeight.ExtraBold
+        )
     }
     if (statusNote != null) {
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = statusNote,
             style = MaterialTheme.typography.labelLarge,
-            color = Mint,
-            fontWeight = FontWeight.SemiBold
+            color = if (statusNote.contains("ready") || statusNote.contains("saved")) Mint else AmberAccent,
+            fontWeight = FontWeight.Bold
         )
     }
 }
@@ -667,10 +883,17 @@ private fun CalibrationControls(
     draftConfig: CameraConfig,
     isSaving: Boolean,
     isCapturingBack: Boolean,
+    activeSideTarget: SideTarget,
+    recordingSide: SideTarget?,
+    showTestPanel: Boolean,
+    showAdvancedSwap: Boolean,
     onRotate: () -> Unit,
     onResetBed: () -> Unit,
     onCaptureBack: () -> Unit,
-    onCheckLeftSide: () -> Unit,
+    onSelectSideTarget: (SideTarget) -> Unit,
+    onStartRecordSide: (SideTarget) -> Unit,
+    onToggleTestPanel: () -> Unit,
+    onToggleAdvancedSwap: () -> Unit,
     onFlipSide: () -> Unit,
     onToggleReportLeftRight: (Boolean) -> Unit,
     onNext: () -> Unit,
@@ -726,6 +949,101 @@ private fun CalibrationControls(
                 }
             }
             CalibrationStep.CHECK_LEFT -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val leftSaved = draftConfig.leftRollRefDeg != null
+                    val rightSaved = draftConfig.rightRollRefDeg != null
+                    OutlinedButton(
+                        onClick = { onSelectSideTarget(SideTarget.LEFT) },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        border = BorderStroke(
+                            if (activeSideTarget == SideTarget.LEFT) 2.dp else 1.dp,
+                            if (activeSideTarget == SideTarget.LEFT) Mint else Color.White.copy(alpha = 0.4f)
+                        )
+                    ) {
+                        Text(
+                            text = if (leftSaved) "Re-record Left" else "Record Left",
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onSelectSideTarget(SideTarget.RIGHT) },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        border = BorderStroke(
+                            if (activeSideTarget == SideTarget.RIGHT) 2.dp else 1.dp,
+                            if (activeSideTarget == SideTarget.RIGHT) Mint else Color.White.copy(alpha = 0.4f)
+                        )
+                    ) {
+                        Text(
+                            text = if (rightSaved) "Re-record Right" else "Record Right",
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = { onStartRecordSide(activeSideTarget) },
+                    enabled = recordingSide == null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AmberAccent,
+                        contentColor = DarkInk
+                    )
+                ) {
+                    val sideWord = if (activeSideTarget == SideTarget.LEFT) "LEFT" else "RIGHT"
+                    Text(
+                        text = if (recordingSide != null) "Recording $sideWord..." else "Start recording $sideWord",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (draftConfig.hasBothSideRefs()) {
+                        OutlinedButton(
+                            onClick = onToggleTestPanel,
+                            modifier = Modifier.weight(1f).height(46.dp)
+                        ) {
+                            Text(
+                                text = if (showTestPanel) "Hide Test it" else "Test it",
+                                color = Mint,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onToggleAdvancedSwap,
+                        modifier = Modifier.weight(1f).height(46.dp)
+                    ) {
+                        Text(
+                            text = if (showAdvancedSwap) "Hide Advanced" else "Advanced",
+                            color = Color.White
+                        )
+                    }
+                }
+
+                if (showAdvancedSwap) {
+                    OutlinedButton(
+                        onClick = onFlipSide,
+                        modifier = Modifier.fillMaxWidth().height(46.dp)
+                    ) {
+                        Text(
+                            text = "Swap left/right (only if reversed)",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -735,7 +1053,7 @@ private fun CalibrationControls(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -751,45 +1069,6 @@ private fun CalibrationControls(
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = onCheckLeftSide,
-                        modifier = Modifier
-                            .weight(1.2f)
-                            .height(54.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AmberAccent,
-                            contentColor = DarkInk
-                        )
-                    ) {
-                        Text(
-                            text = "Check left side",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onFlipSide,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(54.dp)
-                    ) {
-                        Text(
-                            text = "Swap left/right",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-                }
-                Text(
-                    text = "Only if LEFT shows as RIGHT",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
 

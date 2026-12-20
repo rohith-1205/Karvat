@@ -55,12 +55,17 @@ class CameraConfigStore(private val context: Context) {
             null
         }
 
+        val leftRollRefDeg = if (prefs[KEY_HAS_LEFT_REF] == true) prefs[KEY_LEFT_ROLL_REF_DEG] else null
+        val rightRollRefDeg = if (prefs[KEY_HAS_RIGHT_REF] == true) prefs[KEY_RIGHT_ROLL_REF_DEG] else null
+
         CameraConfig(
             bedQuad = bedQuad,
             extraRotationDeg = normalizeRotationDegrees(prefs[KEY_EXTRA_ROTATION_DEG] ?: 0),
             sideSign = if ((prefs[KEY_SIDE_SIGN] ?: 1) < 0) -1 else 1,
             reportLeftRight = prefs[KEY_REPORT_LEFT_RIGHT] ?: false,
-            supineNormalRef = supineNormalRef
+            supineNormalRef = supineNormalRef,
+            leftRollRefDeg = leftRollRefDeg,
+            rightRollRefDeg = rightRollRefDeg
         )
     }
 
@@ -70,7 +75,7 @@ class CameraConfigStore(private val context: Context) {
     /** Saves [config] atomically as schema v2 (8 floats for [BedQuad]) so calibration survives restarts. */
     suspend fun save(config: CameraConfig) {
         context.cameraConfigDataStore.edit { prefs ->
-            prefs[KEY_SCHEMA_VERSION] = SCHEMA_VERSION_QUAD
+            prefs[KEY_SCHEMA_VERSION] = SCHEMA_VERSION_SIDE_REFS
             prefs[KEY_QUAD_TL_X] = config.bedQuad.topLeft.x
             prefs[KEY_QUAD_TL_Y] = config.bedQuad.topLeft.y
             prefs[KEY_QUAD_TR_X] = config.bedQuad.topRight.x
@@ -94,12 +99,29 @@ class CameraConfigStore(private val context: Context) {
                 prefs.remove(KEY_SUPINE_REF_Y)
                 prefs.remove(KEY_SUPINE_REF_Z)
             }
+            val leftRef = config.leftRollRefDeg
+            if (leftRef != null) {
+                prefs[KEY_HAS_LEFT_REF] = true
+                prefs[KEY_LEFT_ROLL_REF_DEG] = leftRef
+            } else {
+                prefs[KEY_HAS_LEFT_REF] = false
+                prefs.remove(KEY_LEFT_ROLL_REF_DEG)
+            }
+            val rightRef = config.rightRollRefDeg
+            if (rightRef != null) {
+                prefs[KEY_HAS_RIGHT_REF] = true
+                prefs[KEY_RIGHT_ROLL_REF_DEG] = rightRef
+            } else {
+                prefs[KEY_HAS_RIGHT_REF] = false
+                prefs.remove(KEY_RIGHT_ROLL_REF_DEG)
+            }
         }
     }
 
     companion object {
         const val SCHEMA_VERSION_LEGACY_RECT = 1
         const val SCHEMA_VERSION_QUAD = 2
+        const val SCHEMA_VERSION_SIDE_REFS = 3
 
         private val KEY_SCHEMA_VERSION = intPreferencesKey("bed_quad_schema_version")
         private val KEY_QUAD_TL_X = floatPreferencesKey("bed_quad_tl_x")
@@ -124,6 +146,10 @@ class CameraConfigStore(private val context: Context) {
         private val KEY_SUPINE_REF_X = floatPreferencesKey("supine_ref_x")
         private val KEY_SUPINE_REF_Y = floatPreferencesKey("supine_ref_y")
         private val KEY_SUPINE_REF_Z = floatPreferencesKey("supine_ref_z")
+        private val KEY_HAS_LEFT_REF = booleanPreferencesKey("has_left_roll_ref")
+        private val KEY_LEFT_ROLL_REF_DEG = floatPreferencesKey("left_roll_ref_deg")
+        private val KEY_HAS_RIGHT_REF = booleanPreferencesKey("has_right_roll_ref")
+        private val KEY_RIGHT_ROLL_REF_DEG = floatPreferencesKey("right_roll_ref_deg")
 
         /**
          * Resolves a saved [BedQuad] from DataStore fields.

@@ -33,7 +33,11 @@ data class Features(
     /** f15: Shoulder width perpendicular to the body axis divided by a viewing-angle-stable scale. */
     val perpShoulderWidth: Float = shoulderWidth,
     /** True when [rollDeg] and [absRollDeg] were computed from valid 3D world landmarks + reference. */
-    val hasRoll: Boolean = false
+    val hasRoll: Boolean = false,
+    /** True when [TorsoOrientation.faceFront] negated a swapped shoulder-derived chest normal. */
+    val normalFlipped: Boolean = false,
+    /** Mean min(visibility, presence) of usable head landmarks used by the flip guard. */
+    val headVisPres: Float = 0f
 ) {
     /** Returns the legacy 12 features f1..f12 in canonical order for backward compatibility. */
     fun toArray(): FloatArray = floatArrayOf(
@@ -165,15 +169,16 @@ object FeatureExtractor {
         val torsoAngleDeg = (atan2(torsoDx.toDouble(), (-torsoDy).toDouble()) * RAD_TO_DEG).toFloat()
 
         // Optional 3D roll relative to the calibrated supine chest normal.
-        val computedRoll = if (
+        val checkedRoll = if (
             worldPose != null &&
             supineNormalRef != null &&
             TorsoOrientation.hasUsableVisibility(worldPose)
         ) {
-            TorsoOrientation.rollDegrees(worldPose, supineNormalRef)
+            TorsoOrientation.rollDegreesChecked(worldPose, supineNormalRef)
         } else {
             null
         }
+        val computedRoll = checkedRoll?.rollDeg
 
         return Features(
             shoulderWidth = shoulderWidth,
@@ -192,7 +197,9 @@ object FeatureExtractor {
             rollDeg = computedRoll ?: 0f,
             absRollDeg = computedRoll?.let(::abs) ?: 0f,
             perpShoulderWidth = perpShoulderWidth,
-            hasRoll = computedRoll != null
+            hasRoll = computedRoll != null,
+            normalFlipped = checkedRoll?.normalFlipped ?: false,
+            headVisPres = checkedRoll?.headVisPres ?: 0f
         )
     }
 
