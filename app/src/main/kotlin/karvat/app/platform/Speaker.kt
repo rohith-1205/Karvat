@@ -176,7 +176,12 @@ class Speaker(context: Context) {
             }
 
             is CareEvent.Snoozed -> {
-                val text = resContext.getString(R.string.tts_snoozed, event.min)
+                val text = if (event.durationMs < 60_000L) {
+                    val secs = (event.durationMs / 1_000L).toInt().coerceAtLeast(1)
+                    resContext.getString(R.string.tts_snoozed_seconds, secs)
+                } else {
+                    resContext.getString(R.string.tts_snoozed, event.min)
+                }
                 speak(text = text, voice = voice, useAlarmStream = false)
             }
 

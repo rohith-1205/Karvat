@@ -472,6 +472,8 @@ class AppPreferencesStore(private val context: Context) {
                 prefs.remove(engineSnoozedKey(patientId))
             }
             prefs[engineDemoKey(patientId)] = state.demoMode
+            prefs[engineSnoozeCountKey(patientId)] = state.snoozeCount
+            prefs[engineSnoozeTotalKey(patientId)] = state.snoozeTotalMs
         }
     }
 
@@ -485,6 +487,8 @@ class AppPreferencesStore(private val context: Context) {
         prefs.remove(engineAlertLevelKey(patientId))
         prefs.remove(engineSnoozedKey(patientId))
         prefs.remove(engineDemoKey(patientId))
+        prefs.remove(engineSnoozeCountKey(patientId))
+        prefs.remove(engineSnoozeTotalKey(patientId))
     }
 
     private fun decodePersistedEngineStateForPatient(
@@ -503,7 +507,9 @@ class AppPreferencesStore(private val context: Context) {
             lastConfirmedAt = lastConfirmedAt,
             alertLevel = (prefs[engineAlertLevelKey(patientId)] ?: 0).coerceIn(0, 3),
             snoozedUntil = prefs[engineSnoozedKey(patientId)],
-            demoMode = prefs[engineDemoKey(patientId)] ?: false
+            demoMode = prefs[engineDemoKey(patientId)] ?: false,
+            snoozeCount = prefs[engineSnoozeCountKey(patientId)] ?: 0,
+            snoozeTotalMs = prefs[engineSnoozeTotalKey(patientId)] ?: 0L
         )
     }
 
@@ -576,6 +582,8 @@ class AppPreferencesStore(private val context: Context) {
         private fun engineAlertLevelKey(id: String) = intPreferencesKey("p_${id}_eng_alert")
         private fun engineSnoozedKey(id: String) = longPreferencesKey("p_${id}_eng_snooze")
         private fun engineDemoKey(id: String) = booleanPreferencesKey("p_${id}_eng_demo")
+        private fun engineSnoozeCountKey(id: String) = intPreferencesKey("p_${id}_eng_snooze_cnt")
+        private fun engineSnoozeTotalKey(id: String) = longPreferencesKey("p_${id}_eng_snooze_ms")
 
         /**
          * Pure helper migrating legacy single-patient installs to a single [PatientProfile]

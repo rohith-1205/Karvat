@@ -152,10 +152,20 @@
     <string name="tts_recorded">करवट दर्ज हो गई। अगली करवट %1$s पर।</string>
     <string name="tts_unclear">साफ दिखाई नहीं दे रहा है। कृपया %1$s की जांच करें।</string>
     <string name="tts_snoozed">रिमाइंडर %1$d मिनट के लिए टाल दिया गया है।</string>
+    <string name="tts_snoozed_seconds">रिमाइंडर %1$d सेकंड के लिए टाल दिया गया है।</string>
     <plurals name="snooze_minutes">
         <item quantity="one">%d मिनट</item>
         <item quantity="other">%d मिनट</item>
     </plurals>
+    <plurals name="snooze_seconds">
+        <item quantity="one">%d सेकंड</item>
+        <item quantity="other">%d सेकंड</item>
+    </plurals>
+    <string name="snooze_btn_minutes">%1$d मि टालें</string>
+    <string name="snooze_btn_seconds">%1$d से टालें</string>
+    <string name="snooze_chip_until">टाला गया · फिर %1$s बजे</string>
+    <string name="snooze_cancel">स्नूज़ रद्द करें</string>
+    <string name="snooze_limit_reached">कृपया मरीज़ को अभी करवट दिलाएँ</string>
     <string name="tts_side_left">बाएँ</string>
     <string name="tts_side_right">दाएँ</string>
     <string name="tts_side_back">पीठ</string>

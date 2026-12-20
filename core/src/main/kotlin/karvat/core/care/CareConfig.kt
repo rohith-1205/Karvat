@@ -88,4 +88,34 @@ object CareConfig {
 
     /** Faster debouncer quorum (3 of 4 valid observations) to surface TURN_SEEN quickly. */
     const val DEBOUNCE_BURST_QUORUM = 3
+
+    /** Short snooze duration in bedside care mode (5 min). */
+    const val SNOOZE_SHORT_CARE_MS = 5 * MS_PER_MINUTE
+
+    /** Long snooze duration in bedside care mode (10 min). */
+    const val SNOOZE_LONG_CARE_MS = 10 * MS_PER_MINUTE
+
+    /** Short snooze duration in demo mode (10 s). */
+    const val SNOOZE_SHORT_DEMO_MS = 10_000L
+
+    /** Long snooze duration in demo mode (20 s). */
+    const val SNOOZE_LONG_DEMO_MS = 20_000L
+
+    /** Maximum number of snoozes allowed per overdue cycle. */
+    const val SNOOZE_MAX_COUNT = 2
+
+    /** Maximum cumulative snooze time allowed per overdue cycle in care mode (15 min). */
+    const val SNOOZE_MAX_TOTAL_CARE_MS = 15 * MS_PER_MINUTE
+
+    /** Maximum cumulative snooze time allowed per overdue cycle in demo mode (40 s). */
+    const val SNOOZE_MAX_TOTAL_DEMO_MS = 40_000L
+
+    fun snoozeShortMs(demoMode: Boolean): Long =
+        if (demoMode) SNOOZE_SHORT_DEMO_MS else SNOOZE_SHORT_CARE_MS
+
+    fun snoozeLongMs(demoMode: Boolean): Long =
+        if (demoMode) SNOOZE_LONG_DEMO_MS else SNOOZE_LONG_CARE_MS
+
+    fun snoozeMaxTotalMs(demoMode: Boolean): Long =
+        if (demoMode) SNOOZE_MAX_TOTAL_DEMO_MS else SNOOZE_MAX_TOTAL_CARE_MS
 }

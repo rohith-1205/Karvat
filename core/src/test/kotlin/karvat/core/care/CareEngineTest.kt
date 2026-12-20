@@ -334,23 +334,30 @@ class CareEngineTest {
         val job = collectEvents(engine, events)
 
         engine.start(Posture.SUPINE)
+        // Before DUE, snooze is ignored.
         clock.advance(25_000L)
-        engine.snooze(minutes = 1)
+        assertTrue(!engine.snooze(minutes = 1))
 
-        assertEquals(listOf(CareEvent.Snoozed(min = 1, at = 25_000L)), events)
-        assertEquals(85_000L, engine.state.value.snoozedUntil)
-
-        // Advance past dueAt (30s) while still inside snooze window -> no alert fires yet.
-        clock.advance(30_000L) // t = 55s
+        // Become DUE with L1 at t = 30s, then snooze 10s (demo short).
+        clock.advance(5_000L)
         engine.onTick()
         assertEquals(CareStateType.DUE, engine.state.value.type)
-        assertTrue(events.none { it is CareEvent.AlertFired })
+        assertEquals(1, engine.state.value.alertLevel)
+        assertTrue(engine.snoozeForMs(CareConfig.SNOOZE_SHORT_DEMO_MS))
 
-        // Once snooze expires at 85s, AlertFired(1) fires.
-        clock.advance(30_000L) // t = 85s
+        assertTrue(events.any { it is CareEvent.Snoozed && it.at == 30_000L && it.untilMs == 40_000L })
+        assertEquals(40_000L, engine.state.value.snoozedUntil)
+
+        // Inside snooze window (t = 35s) -> no alert fires.
+        clock.advance(5_000L)
+        engine.onTick()
+        assertEquals(1, events.count { it is CareEvent.AlertFired })
+
+        // Once snooze expires at 40s, re-alerts at the SAME level (L1).
+        clock.advance(5_000L)
         engine.onTick()
         assertEquals(1, engine.state.value.alertLevel)
-        assertTrue(events.any { it == CareEvent.AlertFired(level = 1, at = 85_000L) })
+        assertTrue(events.any { it == CareEvent.AlertFired(level = 1, at = 40_000L) })
 
         job.cancel()
     }

@@ -55,8 +55,17 @@ data class CareState(
     val isAutoTurnPendingConfirm: Boolean = false,
     val turnStage: TurnStage = TurnStage.WATCHING,
     val seenPosture: Posture? = null,
-    val turnCancelledPosture: Posture? = null
-)
+    val turnCancelledPosture: Posture? = null,
+    val snoozeCount: Int = 0,
+    val snoozeTotalMs: Long = 0L,
+    val isSnoozeLimitReached: Boolean = false
+) {
+    /** True while an active snooze window suppresses alerts and the Level-3 overlay. */
+    fun isSnoozedAt(nowMs: Long): Boolean = snoozedUntil != null && nowMs < snoozedUntil
+
+    /** True only when a reminder is actively overdue (DUE with alertLevel >= 1). */
+    fun canSnooze(): Boolean = type == CareStateType.DUE && alertLevel >= 1
+}
 
 /** Discrete audit and notification events emitted by the care engine. */
 sealed class CareEvent {
@@ -88,7 +97,9 @@ sealed class CareEvent {
 
     data class Snoozed(
         val min: Int,
-        val at: Long
+        val at: Long,
+        val durationMs: Long = min * CareConfig.MS_PER_MINUTE,
+        val untilMs: Long = at + durationMs
     ) : CareEvent()
 
     data class ViewLost(val at: Long, val reason: String? = null) : CareEvent()

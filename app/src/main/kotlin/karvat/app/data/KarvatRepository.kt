@@ -191,24 +191,29 @@ class KarvatRepository(private val db: KarvatDb) {
             }
 
             is CareEvent.Snoozed -> {
+                val durText = if (event.durationMs < 60_000L) {
+                    "${(event.durationMs / 1_000L).coerceAtLeast(1L)} s"
+                } else {
+                    "${event.min} min"
+                }
+                val untilFmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                    .format(java.util.Date(event.untilMs))
                 db.careEventDao().insert(
                     CareEventEntity(
                         sessionId = sessionId,
                         patientId = patientId,
                         type = "SNOOZED",
-                        evidence = null,
+                        evidence = "Snoozed $durText until $untilFmt",
                         fromPosture = null,
                         toPosture = null,
                         detectedAt = event.at,
                         confirmedAt = null,
                         dueAt = currentState.dueAt,
-                        onTime = null
+                        onTime = null,
+                        previousDurationMs = event.durationMs
                     )
                 )
-                val snoozeUntil = currentState.snoozedUntil
-                if (snoozeUntil != null) {
-                    db.alertDao().updateSnoozeForOpenAlerts(sessionId, snoozeUntil)
-                }
+                db.alertDao().updateSnoozeForOpenAlerts(sessionId, event.untilMs)
             }
 
             is CareEvent.ChangeDetected -> {

@@ -160,13 +160,13 @@ fun buildHistoryTimeline(
     }
 
     val statusItems = events.mapNotNull { entity ->
-        val showStatus = (entity.type == TYPE_PAUSED || entity.type == TYPE_VIEW_LOST) &&
+        val showStatus = (entity.type == TYPE_PAUSED || entity.type == TYPE_VIEW_LOST || entity.type == TYPE_SNOOZED) &&
             !entity.evidence.isNullOrBlank()
         if (!showStatus) return@mapNotNull null
         HistoryTimelineItem.StatusRow(
             id = entity.id,
             timestampMs = entity.detectedAt,
-            label = entity.evidence!!
+            label = entity.evidence
         )
     }
 
@@ -177,4 +177,5 @@ private const val TYPE_TURN_RECORDED = "TURN_RECORDED"
 private const val TYPE_CHANGE_DETECTED = "CHANGE_DETECTED"
 private const val TYPE_VIEW_LOST = "VIEW_LOST"
 private const val TYPE_PAUSED = "PAUSED"
+private const val TYPE_SNOOZED = "SNOOZED"
 private const val MAX_ACTIVE_DAY_SPAN_MS = 24 * 60 * 60 * 1000L

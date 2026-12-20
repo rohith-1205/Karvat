@@ -7,6 +7,7 @@ package karvat.app.service
 object NotificationActionHandler {
     const val ACTION_CONFIRM_TURN = "karvat.app.action.CONFIRM_TURN"
     const val ACTION_REJECT_TURN = "karvat.app.action.REJECT_TURN"
+    const val ACTION_SNOOZE = "karvat.app.action.SNOOZE"
     const val ACTION_PAUSE = "karvat.app.action.PAUSE"
     const val ACTION_STOP = "karvat.app.action.STOP"
 
@@ -14,6 +15,7 @@ object NotificationActionHandler {
         action: String?,
         onConfirm: () -> Unit,
         onReject: () -> Unit,
+        onSnooze: () -> Unit = {},
         onPause: () -> Unit,
         onStop: () -> Unit
     ): Boolean = when (action) {
@@ -23,6 +25,10 @@ object NotificationActionHandler {
         }
         ACTION_REJECT_TURN -> {
             onReject()
+            true
+        }
+        ACTION_SNOOZE -> {
+            onSnooze()
             true
         }
         ACTION_PAUSE -> {

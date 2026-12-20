@@ -146,10 +146,20 @@
     <string name="tts_recorded">Turn recorded. Next turn at %1$s.</string>
     <string name="tts_unclear">I can\'t see clearly. Please check on %1$s.</string>
     <string name="tts_snoozed">Reminder snoozed for %1$d minutes.</string>
+    <string name="tts_snoozed_seconds">Reminder snoozed for %1$d seconds.</string>
     <plurals name="snooze_minutes">
         <item quantity="one">%d minute</item>
         <item quantity="other">%d minutes</item>
     </plurals>
+    <plurals name="snooze_seconds">
+        <item quantity="one">%d second</item>
+        <item quantity="other">%d seconds</item>
+    </plurals>
+    <string name="snooze_btn_minutes">Snooze %1$d min</string>
+    <string name="snooze_btn_seconds">Snooze %1$d s</string>
+    <string name="snooze_chip_until">Snoozed · reminding again at %1$s</string>
+    <string name="snooze_cancel">Cancel snooze</string>
+    <string name="snooze_limit_reached">Please turn the patient now</string>
     <string name="tts_side_left">left</string>
     <string name="tts_side_right">right</string>
     <string name="tts_side_back">back</string>

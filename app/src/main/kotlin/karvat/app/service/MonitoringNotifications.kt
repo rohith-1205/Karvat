@@ -100,10 +100,10 @@ class MonitoringNotifications(context: Context) {
         }
     }
 
-    fun notifyTurnDue(level: Int) {
+    fun notifyTurnDue(level: Int, demoMode: Boolean = false, canSnooze: Boolean = true) {
         val title = if (level >= 3) "Urgent: turn overdue" else "Time to turn the patient"
         val openIntent = openAppIntent(REQ_OPEN_REMINDER)
-        val notification = NotificationCompat.Builder(appContext, CHANNEL_REMINDERS)
+        val builder = NotificationCompat.Builder(appContext, CHANNEL_REMINDERS)
             .setSmallIcon(R.drawable.ic_stat_karvat)
             .setContentTitle(title)
             .setContentText("Open Karvat to record the turn.")
@@ -114,9 +114,16 @@ class MonitoringNotifications(context: Context) {
             .setPublicVersion(buildPublicVersion())
             .setContentIntent(openIntent)
             .addAction(0, "Open", openIntent)
-            .build()
+        if (canSnooze) {
+            val snoozeLabel = if (demoMode) {
+                appContext.getString(R.string.snooze_btn_seconds, 10)
+            } else {
+                appContext.getString(R.string.snooze_btn_minutes, 5)
+            }
+            builder.addAction(0, snoozeLabel, serviceActionIntent(MonitoringService.ACTION_SNOOZE, REQ_SNOOZE))
+        }
         try {
-            manager.notify(NOTIF_ID_REMINDER, notification)
+            manager.notify(NOTIF_ID_REMINDER, builder.build())
         } catch (_: SecurityException) {
         }
     }
@@ -256,6 +263,7 @@ class MonitoringNotifications(context: Context) {
         private const val REQ_CONFIRM_YES = 105
         private const val REQ_CONFIRM_NO = 106
         private const val REQ_OPEN_BOOT = 107
+        private const val REQ_SNOOZE = 108
         private const val REQ_OPEN_PROBLEM = 200
     }
 }

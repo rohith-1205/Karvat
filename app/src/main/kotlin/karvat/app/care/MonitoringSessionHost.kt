@@ -363,6 +363,7 @@ class MonitoringSessionHost private constructor(appContext: Context) {
 
     fun onCalibrationChanged() {
         cameraSource.onCalibrationChanged()
+        activeSession?.clearSnooze()
         val events = synchronized(problemLock) {
             problemMonitor.onCalibrationSaved(
                 gravity = latestCameraConfig.calibGravity,
@@ -458,10 +459,28 @@ class MonitoringSessionHost private constructor(appContext: Context) {
         activeSession?.manualTurn(side)
     }
 
-    fun snooze(minutes: Int) {
-        haptics.stop()
-        notifications?.dismissReminder()
-        activeSession?.snooze(minutes)
+    fun snooze(minutes: Int): Boolean {
+        val ok = activeSession?.snooze(minutes) == true
+        if (ok) {
+            haptics.stop()
+            speaker.stop()
+            notifications?.dismissReminder()
+        }
+        return ok
+    }
+
+    fun snoozeForMs(durationMs: Long): Boolean {
+        val ok = activeSession?.snoozeForMs(durationMs) == true
+        if (ok) {
+            haptics.stop()
+            speaker.stop()
+            notifications?.dismissReminder()
+        }
+        return ok
+    }
+
+    fun cancelSnooze(): Boolean {
+        return activeSession?.cancelSnooze() == true
     }
 
     fun pause(reason: String? = null) {
@@ -1004,7 +1023,11 @@ class MonitoringSessionHost private constructor(appContext: Context) {
         when (event) {
             is CareEvent.AlertFired -> {
                 haptics.vibrateAlert(event.level)
-                notifications?.notifyTurnDue(event.level)
+                notifications?.notifyTurnDue(
+                    level = event.level,
+                    demoMode = activePlan.demoMode,
+                    canSnooze = !stateSnapshot.isSnoozeLimitReached
+                )
             }
             is CareEvent.ChangeDetected -> {
                 haptics.vibrateChangeDetected()
@@ -1013,8 +1036,17 @@ class MonitoringSessionHost private constructor(appContext: Context) {
             is CareEvent.TurnRecorded -> {
                 notifications?.dismissReminder()
             }
+            is CareEvent.Snoozed -> {
+                haptics.stop()
+                speaker.stop()
+                notifications?.dismissReminder()
+                val untilFmt = formatClockTime(event.untilMs)
+                notifications?.notifyMonitoring(
+                    postureLabel = stateSnapshot.currentPosture.name,
+                    nextTurnText = "Snoozed · reminding again at $untilFmt"
+                )
+            }
             is CareEvent.ViewLost,
-            is CareEvent.Snoozed,
             is CareEvent.ViewRestored,
             is CareEvent.Paused,
             is CareEvent.Resumed,

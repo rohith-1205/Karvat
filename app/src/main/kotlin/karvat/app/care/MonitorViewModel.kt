@@ -177,6 +177,14 @@ class MonitorViewModel(
         host.snooze(minutes)
     }
 
+    fun snoozeForMs(durationMs: Long) {
+        host.snoozeForMs(durationMs)
+    }
+
+    fun cancelSnooze() {
+        host.cancelSnooze()
+    }
+
     fun pause() {
         host.pause()
         MonitoringService.stop(appCtx)

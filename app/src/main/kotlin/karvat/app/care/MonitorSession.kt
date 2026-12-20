@@ -139,9 +139,24 @@ class MonitorSession(
         }
     }
 
-    fun snooze(minutes: Int) {
+    fun snooze(minutes: Int): Boolean =
         synchronized(engineLock) {
             engine.snooze(minutes)
+        }
+
+    fun snoozeForMs(durationMs: Long): Boolean =
+        synchronized(engineLock) {
+            engine.snoozeForMs(durationMs)
+        }
+
+    fun cancelSnooze(): Boolean =
+        synchronized(engineLock) {
+            engine.cancelSnooze()
+        }
+
+    fun clearSnooze() {
+        synchronized(engineLock) {
+            engine.clearSnooze()
         }
     }
 

@@ -83,6 +83,11 @@ class CareEngine(
     private var autoConfirmedForPendingChange = false
     private var changeDetectedAt: Long? = null
     private var lastAlertAt: Long? = null
+    private var snoozeCount: Int = initialState?.snoozeCount ?: 0
+    private var snoozeTotalMs: Long = initialState?.snoozeTotalMs ?: 0L
+    private var snoozeTotalBeforeCurrentMs: Long = initialState?.snoozeTotalMs ?: 0L
+    private var snoozeStartedAtMs: Long? = null
+    private var snoozeEndedAtMs: Long? = null
     private var missedRecordedForInterval = false
     private var suppressedPosture: Posture? = null
     private var suppressedAtMs: Long = 0L
@@ -124,6 +129,7 @@ class CareEngine(
                 preViewLostStateType = CareStateType.MONITORING
                 preAutoResetSnapshot = null
                 autoConfirmedForPendingChange = false
+                resetSnoozeTracking()
                 preChangeSegmentPosture = initialPosture
                 preChangeSegmentStartedAtMs = now
                 preChangeDurationMs = 0L
@@ -522,25 +528,108 @@ class CareEngine(
         }
     }
 
-    /** Delays upcoming alerts by [minutes] and always emits an auditable [CareEvent.Snoozed]. */
-    fun snooze(minutes: Int) {
+    /**
+     * Delays upcoming alerts by [minutes] only when a reminder is active (`DUE` with `alertLevel >= 1`).
+     * Returns `false` and does nothing if not due or if the snooze cap has been reached.
+     */
+    fun snooze(minutes: Int): Boolean {
         require(minutes > 0) { "Snooze minutes must be positive, got $minutes" }
-        val current = _state.value
-        when (current.type) {
-            CareStateType.MONITORING,
-            CareStateType.DUE,
-            CareStateType.CHANGE_DETECTED,
-            CareStateType.VIEW_LOST -> {
-                val now = clock.now()
-                val until = now + minutes * CareConfig.MS_PER_MINUTE
-                _state.value = current.copy(snoozedUntil = until)
-                emitEvent(CareEvent.Snoozed(min = minutes, at = now))
-            }
+        return snoozeForMs(minutes * CareConfig.MS_PER_MINUTE)
+    }
 
-            CareStateType.SETUP,
-            CareStateType.CALIBRATING,
-            CareStateType.PAUSED -> Unit
+    /**
+     * Delays upcoming alerts by [durationMs] only when `DUE` with `alertLevel >= 1`.
+     * Enforces max 2 snoozes and max cumulative duration per overdue cycle; choosing again
+     * replaces the active snooze from `now` (capped to the remaining total budget).
+     */
+    fun snoozeForMs(durationMs: Long): Boolean {
+        require(durationMs > 0L) { "Snooze duration must be positive, got $durationMs" }
+        val current = _state.value
+        if (!current.canSnooze()) {
+            return false
         }
+        val now = clock.now()
+        val maxTotal = snoozeMaxTotalMs()
+        val isReplacingActive = current.snoozedUntil != null && now < current.snoozedUntil
+
+        if (snoozeCount >= CareConfig.SNOOZE_MAX_COUNT) {
+            _state.value = current.copy(isSnoozeLimitReached = true)
+            return false
+        }
+
+        val usedBeforeThis = if (isReplacingActive) {
+            val started = snoozeStartedAtMs ?: now
+            val elapsedInCurrent = (now - started).coerceAtLeast(0L)
+            (snoozeTotalBeforeCurrentMs + elapsedInCurrent).coerceAtMost(maxTotal)
+        } else {
+            snoozeTotalMs.coerceAtMost(maxTotal)
+        }
+        val remainingBudget = (maxTotal - usedBeforeThis).coerceAtLeast(0L)
+        if (remainingBudget <= 0L) {
+            _state.value = current.copy(isSnoozeLimitReached = true)
+            return false
+        }
+
+        val effectiveMs = minOf(durationMs, remainingBudget)
+        val until = now + effectiveMs
+        snoozeCount++
+        snoozeTotalBeforeCurrentMs = usedBeforeThis
+        snoozeStartedAtMs = now
+        snoozeTotalMs = usedBeforeThis + effectiveMs
+        snoozeEndedAtMs = null
+
+        val limitReached = snoozeCount >= CareConfig.SNOOZE_MAX_COUNT || snoozeTotalMs >= maxTotal
+        _state.value = current.copy(
+            snoozedUntil = until,
+            snoozeCount = snoozeCount,
+            snoozeTotalMs = snoozeTotalMs,
+            isSnoozeLimitReached = limitReached
+        )
+        val approxMin = ((effectiveMs + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+        emitEvent(CareEvent.Snoozed(min = approxMin, at = now, durationMs = effectiveMs, untilMs = until))
+        return true
+    }
+
+    /**
+     * Cancels an active snooze and immediately re-alerts at the SAME alert level
+     * without jumping levels or resetting the turning clock.
+     */
+    fun cancelSnooze(): Boolean {
+        val current = _state.value
+        val activeUntil = current.snoozedUntil ?: return false
+        val now = clock.now()
+        if (now >= activeUntil) return false
+
+        val started = snoozeStartedAtMs
+        if (started != null) {
+            val elapsed = (now - started).coerceAtLeast(0L)
+            snoozeTotalMs = (snoozeTotalBeforeCurrentMs + elapsed).coerceAtMost(snoozeMaxTotalMs())
+        }
+        snoozeStartedAtMs = null
+        snoozeEndedAtMs = now
+        lastAlertAt = now
+
+        val levelToRealert = current.alertLevel.coerceAtLeast(1)
+        val limitReached = snoozeCount >= CareConfig.SNOOZE_MAX_COUNT || snoozeTotalMs >= snoozeMaxTotalMs()
+        _state.value = current.copy(
+            snoozedUntil = null,
+            alertLevel = levelToRealert,
+            snoozeTotalMs = snoozeTotalMs,
+            isSnoozeLimitReached = limitReached
+        )
+        emitEvent(CareEvent.AlertFired(level = levelToRealert, at = now))
+        return true
+    }
+
+    /** Clears active snooze and per-cycle counters (used by recalibrate/switch/confirm/pause). */
+    fun clearSnooze() {
+        resetSnoozeTracking()
+        _state.value = _state.value.copy(
+            snoozedUntil = null,
+            snoozeCount = 0,
+            snoozeTotalMs = 0L,
+            isSnoozeLimitReached = false
+        )
     }
 
     /**
@@ -597,10 +686,15 @@ class CareEngine(
             CareStateType.VIEW_LOST -> {
                 val now = clock.now()
                 changeDetectedAt = null
+                resetSnoozeTracking()
                 _state.value = current.copy(
                     type = CareStateType.PAUSED,
                     detectedPosture = null,
                     suggestedSide = null,
+                    snoozedUntil = null,
+                    snoozeCount = 0,
+                    snoozeTotalMs = 0L,
+                    isSnoozeLimitReached = false,
                     timeInPositionMs = segmentTracker.timeInPosition(now),
                     viewLostReason = null
                 )
@@ -904,7 +998,7 @@ class CareEngine(
             )
         }
 
-        if (updated.type == CareStateType.MONITORING) {
+        if (updated.type == CareStateType.MONITORING || updated.type == CareStateType.CALIBRATING) {
             updated = updated.copy(type = CareStateType.DUE)
         }
 
@@ -914,7 +1008,19 @@ class CareEngine(
             return
         }
         if (snoozeUntil != null && now >= snoozeUntil) {
-            updated = updated.copy(snoozedUntil = null)
+            // Snooze expired: re-alert at the SAME level (never jump) and restart escalation
+            // gap from snooze end so L2 -> L3 never fires back-to-back.
+            snoozeStartedAtMs = null
+            snoozeEndedAtMs = now
+            lastAlertAt = now
+            val sameLevel = updated.alertLevel.coerceAtLeast(1)
+            updated = updated.copy(
+                snoozedUntil = null,
+                alertLevel = sameLevel
+            )
+            _state.value = updated
+            emitEvent(CareEvent.AlertFired(level = sameLevel, at = now))
+            return
         }
 
         val nextLevel = nextAlertLevel(updated, now)
@@ -930,10 +1036,22 @@ class CareEngine(
 
     private fun nextAlertLevel(current: CareState, now: Long): Int? {
         if (!isDue(now)) return null
+        val snoozeEnd = snoozeEndedAtMs
         return when (current.alertLevel) {
             0 -> 1
-            1 -> if (now >= current.dueAt + alertL2AfterMs()) 2 else null
-            2 -> if (now >= current.dueAt + alertL3AfterMs()) 3 else null
+            1 -> {
+                val base = snoozeEnd ?: current.dueAt
+                if (now >= base + alertL2AfterMs()) 2 else null
+            }
+            2 -> {
+                val stepGap = if (snoozeEnd != null) {
+                    (alertL3AfterMs() - alertL2AfterMs()).coerceAtLeast(0L)
+                } else {
+                    alertL3AfterMs()
+                }
+                val base = snoozeEnd ?: current.dueAt
+                if (now >= base + stepGap) 3 else null
+            }
             3 -> {
                 val last = lastAlertAt
                 if (last == null || now - last >= l3RepeatMs()) 3 else null
@@ -961,6 +1079,7 @@ class CareEngine(
         segmentTracker.update(newPosture, atMs)
         preAutoResetSnapshot = null
         autoConfirmedForPendingChange = false
+        resetSnoozeTracking()
         changeDetectedAt = null
         lastAlertAt = null
         missedRecordedForInterval = false
@@ -992,12 +1111,25 @@ class CareEngine(
         } else {
             initialState.lastConfirmedAt + intervalMs()
         }
+        val now = clock.now()
+        val restoredSnooze = initialState.snoozedUntil?.takeIf { now < it }
         return initialState.copy(
             dueAt = expectedDueAt,
-            timeInPositionMs = segmentTracker.timeInPosition(clock.now()),
+            snoozedUntil = restoredSnooze,
+            timeInPositionMs = segmentTracker.timeInPosition(now),
             demoMode = plan.demoMode
         )
     }
+
+    private fun resetSnoozeTracking() {
+        snoozeCount = 0
+        snoozeTotalMs = 0L
+        snoozeTotalBeforeCurrentMs = 0L
+        snoozeStartedAtMs = null
+        snoozeEndedAtMs = null
+    }
+
+    private fun snoozeMaxTotalMs(): Long = CareConfig.snoozeMaxTotalMs(plan.demoMode)
 
     private fun isDue(nowMs: Long): Boolean =
         _state.value.type != CareStateType.SETUP && nowMs >= _state.value.dueAt

@@ -62,6 +62,12 @@ class MonitoringService : LifecycleService() {
                 host.reject()
                 notifications.dismissReminder()
             },
+            onSnooze = {
+                val demo = host.careState.value.demoMode
+                val durMs = karvat.core.care.CareConfig.snoozeShortMs(demo)
+                host.snoozeForMs(durMs)
+                updateOngoingNotification(force = true)
+            },
             onPause = {
                 host.pause("Paused from notification")
                 stopMonitoringAndSelf()
@@ -121,7 +127,7 @@ class MonitoringService : LifecycleService() {
         val state = host.careState.value
         notifications.notifyMonitoring(
             postureLabel = formatPosture(state.currentPosture),
-            nextTurnText = formatNextTurn(state.dueAt, state.type)
+            nextTurnText = formatNextTurn(state.dueAt, state.type, state.snoozedUntil)
         )
     }
 
@@ -139,10 +145,20 @@ class MonitoringService : LifecycleService() {
         Posture.NO_PERSON -> "NO PERSON"
     }
 
-    private fun formatNextTurn(dueAtMs: Long, stateType: CareStateType): String {
+    private fun formatNextTurn(
+        dueAtMs: Long,
+        stateType: CareStateType,
+        snoozedUntilMs: Long? = null
+    ): String {
+        val now = System.currentTimeMillis()
+        if (snoozedUntilMs != null && now < snoozedUntilMs) {
+            val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                .format(java.util.Date(snoozedUntilMs))
+            return "Snoozed · reminding again at $fmt"
+        }
         if (stateType == CareStateType.PAUSED) return "paused"
         if (stateType == CareStateType.SETUP || dueAtMs <= 0L) return "starting..."
-        val remainingMs = dueAtMs - System.currentTimeMillis()
+        val remainingMs = dueAtMs - now
         if (remainingMs <= 0L) return "turn due now"
         val totalMin = (remainingMs + 59_999L) / 60_000L
         val hours = totalMin / 60L
@@ -156,6 +172,7 @@ class MonitoringService : LifecycleService() {
 
         const val ACTION_CONFIRM_TURN = NotificationActionHandler.ACTION_CONFIRM_TURN
         const val ACTION_REJECT_TURN = NotificationActionHandler.ACTION_REJECT_TURN
+        const val ACTION_SNOOZE = NotificationActionHandler.ACTION_SNOOZE
         const val ACTION_PAUSE = NotificationActionHandler.ACTION_PAUSE
         const val ACTION_STOP = NotificationActionHandler.ACTION_STOP
 

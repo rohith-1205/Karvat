@@ -15,7 +15,9 @@ data class PersistedEngineState(
     val lastConfirmedAt: Long,
     val alertLevel: Int,
     val snoozedUntil: Long?,
-    val demoMode: Boolean
+    val demoMode: Boolean,
+    val snoozeCount: Int = 0,
+    val snoozeTotalMs: Long = 0L
 )
 
 /** Extracts persistable snapshot from [CareState], returning null while in SETUP. */
@@ -33,17 +35,25 @@ fun CareState.toPersistedState(): PersistedEngineState? {
         lastConfirmedAt = lastConfirmedAt,
         alertLevel = alertLevel.coerceIn(0, 3),
         snoozedUntil = snoozedUntil,
-        demoMode = demoMode
+        demoMode = demoMode,
+        snoozeCount = snoozeCount,
+        snoozeTotalMs = snoozeTotalMs
     )
 }
 
 /** Rebuilds [CareState] from a persisted snapshot using [plan] so dueAt matches T14. */
-fun PersistedEngineState.toRestoredCareState(plan: CarePlan): CareState {
+fun PersistedEngineState.toRestoredCareState(
+    plan: CarePlan,
+    nowMs: Long = System.currentTimeMillis()
+): CareState {
     val intervalMs = if (plan.demoMode) {
         CareConfig.DEMO_INTERVAL
     } else {
         plan.intervalMin * CareConfig.MS_PER_MINUTE
     }
+    val activeSnooze = snoozedUntil?.takeIf { nowMs < it }
+    val maxTotal = CareConfig.snoozeMaxTotalMs(plan.demoMode)
+    val limitReached = snoozeCount >= CareConfig.SNOOZE_MAX_COUNT || snoozeTotalMs >= maxTotal
     return CareState(
         type = type,
         currentPosture = currentPosture,
@@ -51,9 +61,12 @@ fun PersistedEngineState.toRestoredCareState(plan: CarePlan): CareState {
         lastConfirmedAt = lastConfirmedAt,
         dueAt = lastConfirmedAt + intervalMs,
         alertLevel = alertLevel.coerceIn(0, 3),
-        snoozedUntil = snoozedUntil,
+        snoozedUntil = activeSnooze,
         timeInPositionMs = 0L,
-        demoMode = plan.demoMode
+        demoMode = plan.demoMode,
+        snoozeCount = snoozeCount,
+        snoozeTotalMs = snoozeTotalMs,
+        isSnoozeLimitReached = limitReached
     )
 }
 

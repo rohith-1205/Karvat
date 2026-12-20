@@ -152,10 +152,20 @@
     <string name="tts_recorded">திருப்பம் பதிவு செய்யப்பட்டது. அடுத்த திருப்பம் %1$s மணிக்கு.</string>
     <string name="tts_unclear">தெளிவாகத் தெரியவில்லை. %1$s ஐ சரிபார்க்கவும்.</string>
     <string name="tts_snoozed">நினைவூட்டல் %1$d நிமிடங்களுக்கு ஒத்திவைக்கப்பட்டது.</string>
+    <string name="tts_snoozed_seconds">நினைவூட்டல் %1$d விநாடிகளுக்கு ஒத்திவைக்கப்பட்டது.</string>
     <plurals name="snooze_minutes">
         <item quantity="one">%d நிமிடம்</item>
         <item quantity="other">%d நிமிடங்கள்</item>
     </plurals>
+    <plurals name="snooze_seconds">
+        <item quantity="one">%d விநாடி</item>
+        <item quantity="other">%d விநாடிகள்</item>
+    </plurals>
+    <string name="snooze_btn_minutes">%1$d நிமி ஒத்திவை</string>
+    <string name="snooze_btn_seconds">%1$d வி ஒத்திவை</string>
+    <string name="snooze_chip_until">ஒத்திவைக்கப்பட்டது · மீண்டும் %1$s மணிக்கு</string>
+    <string name="snooze_cancel">ஒத்திவைப்பை ரத்து செய்</string>
+    <string name="snooze_limit_reached">நோயாளியை இப்போது திருப்பவும்</string>
     <string name="tts_side_left">இடது</string>
     <string name="tts_side_right">வலது</string>
     <string name="tts_side_back">முதுகு</string>

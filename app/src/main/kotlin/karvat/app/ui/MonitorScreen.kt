@@ -69,6 +69,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import karvat.app.R
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -544,8 +546,17 @@ fun MonitorScreen(
                     onRecalibrateClick = onOpenCalibrate
                 )
 
+                val isActivelySnoozed = careState.isSnoozedAt(nowMs)
+                val showSnoozeButtons = careState.canSnooze()
+                val demoMode = plan?.demoMode == true
+
                 MonitorActionButtons(
                     isPaused = careState.type == CareStateType.PAUSED,
+                    demoMode = demoMode,
+                    showSnoozeButtons = showSnoozeButtons,
+                    snoozeLimitReached = careState.isSnoozeLimitReached,
+                    snoozedUntilMs = careState.snoozedUntil.takeIf { isActivelySnoozed },
+                    nowMs = nowMs,
                     onManualTurnClick = { showManualSidePicker = true },
                     onPauseResumeClick = {
                         if (careState.type == CareStateType.PAUSED) {
@@ -554,17 +565,20 @@ fun MonitorScreen(
                             viewModel.pause()
                         }
                     },
-                    onSnooze = viewModel::snooze
+                    onSnoozeMs = viewModel::snoozeForMs,
+                    onCancelSnooze = viewModel::cancelSnooze
                 )
             }
         }
 
-        if (careState.alertLevel >= 3) {
+        if (careState.alertLevel >= 3 && !careState.isSnoozedAt(nowMs)) {
             Level3AlertOverlay(
                 patientAlias = plan?.patientAlias ?: "Patient",
                 overdueMs = (nowMs - careState.dueAt).coerceAtLeast(0L),
+                demoMode = plan?.demoMode == true,
+                snoozeLimitReached = careState.isSnoozeLimitReached,
                 onTurnedClick = { showManualSidePicker = true },
-                onSnooze = viewModel::snooze
+                onSnoozeMs = viewModel::snoozeForMs
             )
         }
 
@@ -1367,11 +1381,70 @@ private fun PostureStatusCard(
 @Composable
 private fun MonitorActionButtons(
     isPaused: Boolean,
+    demoMode: Boolean,
+    showSnoozeButtons: Boolean,
+    snoozeLimitReached: Boolean,
+    snoozedUntilMs: Long?,
+    nowMs: Long,
     onManualTurnClick: () -> Unit,
     onPauseResumeClick: () -> Unit,
-    onSnooze: (Int) -> Unit
+    onSnoozeMs: (Long) -> Unit,
+    onCancelSnooze: () -> Unit
 ) {
+    val shortMs = CareConfig.snoozeShortMs(demoMode)
+    val longMs = CareConfig.snoozeLongMs(demoMode)
+    val shortLabel = if (demoMode) {
+        stringResource(R.string.snooze_btn_seconds, (shortMs / 1_000L).toInt())
+    } else {
+        stringResource(R.string.snooze_btn_minutes, (shortMs / 60_000L).toInt())
+    }
+    val longLabel = if (demoMode) {
+        stringResource(R.string.snooze_btn_seconds, (longMs / 1_000L).toInt())
+    } else {
+        stringResource(R.string.snooze_btn_minutes, (longMs / 60_000L).toInt())
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (snoozedUntilMs != null) {
+            val remainingMs = (snoozedUntilMs - nowMs).coerceAtLeast(0L)
+            val remSec = (remainingMs + 999L) / 1_000L
+            val remText = String.format(Locale.US, "%02d:%02d", remSec / 60L, remSec % 60L)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = AmberAccent.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, AmberAccent)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${stringResource(R.string.snooze_chip_until, formatClockTime(snoozedUntilMs))} · $remText",
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        color = AmberAccent,
+                        fontWeight = FontWeight.Bold
+                    )
+                    OutlinedButton(
+                        onClick = onCancelSnooze,
+                        modifier = Modifier.heightIn(min = 40.dp),
+                        border = BorderStroke(1.dp, AmberAccent)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.snooze_cancel),
+                            color = AmberAccent,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
         // Big pill primary action with brand gradient sweep
         Box(
             modifier = Modifier
@@ -1415,38 +1488,50 @@ private fun MonitorActionButtons(
                     maxLines = 1
                 )
             }
-            OutlinedButton(
-                onClick = { onSnooze(5) },
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 52.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, StrokeSubtle)
-            ) {
-                Text(
-                    text = "Snooze 5",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = TextPrimary,
-                    maxLines = 1
-                )
+            if (showSnoozeButtons) {
+                OutlinedButton(
+                    onClick = { onSnoozeMs(shortMs) },
+                    enabled = !snoozeLimitReached,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, StrokeSubtle)
+                ) {
+                    Text(
+                        text = shortLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (snoozeLimitReached) TextSecondary else TextPrimary,
+                        maxLines = 1
+                    )
+                }
+                OutlinedButton(
+                    onClick = { onSnoozeMs(longMs) },
+                    enabled = !snoozeLimitReached,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, StrokeSubtle)
+                ) {
+                    Text(
+                        text = longLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (snoozeLimitReached) TextSecondary else TextPrimary,
+                        maxLines = 1
+                    )
+                }
             }
-            OutlinedButton(
-                onClick = { onSnooze(10) },
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 52.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, StrokeSubtle)
-            ) {
-                Text(
-                    text = "Snooze 10",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = TextPrimary,
-                    maxLines = 1
-                )
-            }
+        }
+        if (showSnoozeButtons && snoozeLimitReached) {
+            Text(
+                text = stringResource(R.string.snooze_limit_reached),
+                style = MaterialTheme.typography.labelLarge,
+                color = CoralAlert,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }
@@ -1658,9 +1743,23 @@ private fun ManualTurnDialog(
 private fun Level3AlertOverlay(
     patientAlias: String,
     overdueMs: Long,
+    demoMode: Boolean,
+    snoozeLimitReached: Boolean,
     onTurnedClick: () -> Unit,
-    onSnooze: (Int) -> Unit
+    onSnoozeMs: (Long) -> Unit
 ) {
+    val shortMs = CareConfig.snoozeShortMs(demoMode)
+    val longMs = CareConfig.snoozeLongMs(demoMode)
+    val shortLabel = if (demoMode) {
+        stringResource(R.string.snooze_btn_seconds, (shortMs / 1_000L).toInt())
+    } else {
+        stringResource(R.string.snooze_btn_minutes, (shortMs / 60_000L).toInt())
+    }
+    val longLabel = if (demoMode) {
+        stringResource(R.string.snooze_btn_seconds, (longMs / 1_000L).toInt())
+    } else {
+        stringResource(R.string.snooze_btn_minutes, (longMs / 60_000L).toInt())
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1741,7 +1840,8 @@ private fun Level3AlertOverlay(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Button(
-                        onClick = { onSnooze(5) },
+                        onClick = { onSnoozeMs(shortMs) },
+                        enabled = !snoozeLimitReached,
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 56.dp),
@@ -1751,10 +1851,11 @@ private fun Level3AlertOverlay(
                             contentColor = AppBackground
                         )
                     ) {
-                        Text("Snooze 5m", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(shortLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                     Button(
-                        onClick = { onSnooze(10) },
+                        onClick = { onSnoozeMs(longMs) },
+                        enabled = !snoozeLimitReached,
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 56.dp),
@@ -1764,8 +1865,16 @@ private fun Level3AlertOverlay(
                             contentColor = AppBackground
                         )
                     ) {
-                        Text("Snooze 10m", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(longLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
+                }
+                if (snoozeLimitReached) {
+                    Text(
+                        text = stringResource(R.string.snooze_limit_reached),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = AppBackground,
+                        fontWeight = FontWeight.ExtraBold
+                    )
                 }
             }
         }
