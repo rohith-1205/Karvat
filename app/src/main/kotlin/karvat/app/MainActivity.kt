@@ -1,11 +1,22 @@
 package karvat.app
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
@@ -195,8 +206,19 @@ private fun MainMonitorFlow(
     var pendingNewConsentAt by remember { mutableStateOf<Long?>(null) }
     var pendingNewPlan by remember { mutableStateOf<CarePlan?>(null) }
     var pendingNewOrder by remember { mutableStateOf<List<Posture>>(emptyList()) }
+    var showNotificationRationale by remember { mutableStateOf(false) }
+    var askedNotificationThisSession by remember { mutableStateOf(false) }
 
-    // Pause monitoring cleanly on app background / screen lock and re-check view on return.
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        askedNotificationThisSession = true
+        if (prefs.carePlan != null && careState.type != CareStateType.PAUSED) {
+            monitorViewModel.startForegroundMonitoring()
+        }
+    }
+
+    // MonitoringService keeps watching in background; fallback runs only when service is not active.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -212,19 +234,75 @@ private fun MainMonitorFlow(
     }
 
     val safeSourceMode = InputSourcePolicy.effectiveSourceMode(prefs.sourceMode, BuildConfig.DEBUG)
-    // Keep CameraPostureSource attached across Monitor/Stats/Trials, but release for preview tools.
+    // Stop the camera foreground service only while preview tools own the camera.
     val subScreenOwnsCamera = subScreen == AppSubScreen.CALIBRATE ||
         subScreen == AppSubScreen.POSE_DEBUG ||
         subScreen == AppSubScreen.DATASET
-    DisposableEffect(lifecycleOwner, safeSourceMode, subScreenOwnsCamera) {
-        if (safeSourceMode == InputSourceMode.CAMERA && !subScreenOwnsCamera) {
+    val isServiceRunning by monitorViewModel.isServiceRunning.collectAsState()
+
+    LaunchedEffect(safeSourceMode, subScreenOwnsCamera, careState.type, prefs.carePlan) {
+        val shouldRunService = safeSourceMode == InputSourceMode.CAMERA &&
+            !subScreenOwnsCamera &&
+            prefs.carePlan != null &&
+            careState.type != CareStateType.PAUSED
+        if (shouldRunService) {
+            val needsNotifPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    appContext,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            if (needsNotifPermission && !askedNotificationThisSession) {
+                showNotificationRationale = true
+            } else {
+                monitorViewModel.startForegroundMonitoring()
+            }
+        } else if (subScreenOwnsCamera) {
+            monitorViewModel.stopForegroundMonitoring()
+        }
+    }
+
+    if (showNotificationRationale) {
+        AlertDialog(
+            onDismissRequest = {
+                showNotificationRationale = false
+                askedNotificationThisSession = true
+                monitorViewModel.startForegroundMonitoring()
+            },
+            title = { Text("Allow notifications") },
+            text = {
+                Text("Karvat uses notifications to keep monitoring active and send turn reminders when your screen is locked.")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showNotificationRationale = false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        monitorViewModel.startForegroundMonitoring()
+                    }
+                }) {
+                    Text("Allow")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showNotificationRationale = false
+                    askedNotificationThisSession = true
+                    monitorViewModel.startForegroundMonitoring()
+                }) {
+                    Text("Not now")
+                }
+            }
+        )
+    }
+
+    DisposableEffect(lifecycleOwner, safeSourceMode, subScreenOwnsCamera, isServiceRunning) {
+        if (safeSourceMode == InputSourceMode.CAMERA && !subScreenOwnsCamera && !isServiceRunning) {
             monitorViewModel.attachCameraLifecycle(lifecycleOwner)
-        } else {
+        } else if (subScreenOwnsCamera) {
             monitorViewModel.detachCameraLifecycle()
         }
-        onDispose {
-            monitorViewModel.detachCameraLifecycle()
-        }
+        onDispose { }
     }
 
     when (subScreen) {
@@ -234,6 +312,7 @@ private fun MainMonitorFlow(
             onOpenSettings = { subScreen = AppSubScreen.SETTINGS },
             onOpenHistory = { subScreen = AppSubScreen.HISTORY },
             onOpenCalibrate = {
+                monitorViewModel.stopForegroundMonitoring()
                 calibrateStartAtBack = false
                 calibrateReturnScreen = AppSubScreen.NONE
                 subScreen = AppSubScreen.CALIBRATE
@@ -243,8 +322,13 @@ private fun MainMonitorFlow(
                 subScreen = AppSubScreen.CARE_PLAN
             },
             onSwitchPatient = {
+                monitorViewModel.stopForegroundMonitoring()
                 switchReturnScreen = AppSubScreen.NONE
                 subScreen = AppSubScreen.SWITCH_PATIENT
+            },
+            hasSeenKeepRunningGuide = prefs.hasSeenKeepRunningGuide,
+            onDismissKeepRunningGuide = {
+                scope.launch { preferencesStore.markKeepRunningGuideSeen() }
             },
             onSaveCaregiverName = { name ->
                 scope.launch { preferencesStore.updateCaregiverName(name) }
@@ -278,9 +362,14 @@ private fun MainMonitorFlow(
             onSelectTurnConfirmationMode = { mode ->
                 scope.launch { preferencesStore.setTurnConfirmationMode(mode) }
             },
+            muteNonCriticalProblemVoice = prefs.muteNonCriticalProblemVoice,
+            onToggleMuteNonCriticalProblemVoice = { muted ->
+                scope.launch { preferencesStore.setMuteNonCriticalProblemVoice(muted) }
+            },
             profiles = prefs.profiles,
             activePatientId = prefs.activePatientId,
             onSwitchPatient = {
+                monitorViewModel.stopForegroundMonitoring()
                 switchReturnScreen = AppSubScreen.SETTINGS
                 subScreen = AppSubScreen.SWITCH_PATIENT
             },

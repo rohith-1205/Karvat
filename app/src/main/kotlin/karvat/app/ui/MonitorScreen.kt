@@ -2,6 +2,9 @@ package karvat.app.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -99,6 +102,8 @@ import karvat.core.care.CareEvent
 import karvat.core.care.CareState
 import karvat.core.care.CareStateType
 import karvat.core.care.Evidence
+import karvat.core.care.ProblemAction
+import karvat.core.care.ProblemSeverity
 import karvat.core.care.TurnStage
 import karvat.core.model.PoseFrame
 import karvat.core.model.Posture
@@ -125,6 +130,8 @@ fun MonitorRoute(
     onEditPatientDetails: () -> Unit = {},
     onSwitchPatient: () -> Unit = {},
     onSaveCaregiverName: (String?) -> Unit = {},
+    hasSeenKeepRunningGuide: Boolean = true,
+    onDismissKeepRunningGuide: () -> Unit = {},
     onBackToSetup: () -> Unit
 ) {
     MonitorScreen(
@@ -135,7 +142,9 @@ fun MonitorRoute(
         onOpenCalibrate = onOpenCalibrate,
         onEditPatientDetails = onEditPatientDetails,
         onSwitchPatient = onSwitchPatient,
-        onSaveCaregiverName = onSaveCaregiverName
+        onSaveCaregiverName = onSaveCaregiverName,
+        hasSeenKeepRunningGuide = hasSeenKeepRunningGuide,
+        onDismissKeepRunningGuide = onDismissKeepRunningGuide
     )
 }
 
@@ -149,7 +158,9 @@ fun MonitorScreen(
     onOpenCalibrate: () -> Unit = {},
     onEditPatientDetails: () -> Unit = {},
     onSwitchPatient: () -> Unit = {},
-    onSaveCaregiverName: (String?) -> Unit = {}
+    onSaveCaregiverName: (String?) -> Unit = {},
+    hasSeenKeepRunningGuide: Boolean = true,
+    onDismissKeepRunningGuide: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -174,6 +185,7 @@ fun MonitorScreen(
     val latestFrame by viewModel.latestFrame.collectAsState()
     val latestPickedPoseIndex by viewModel.latestPickedPoseIndex.collectAsState()
     val displayPosture by viewModel.displayPosture.collectAsState()
+    val activeProblems by viewModel.activeProblems.collectAsState()
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -306,6 +318,135 @@ fun MonitorScreen(
                         containerColor = CoralAlert,
                         contentColor = DarkInk
                     )
+                }
+
+                // One-time guide card for iQOO/vivo background power & auto-start settings.
+                if (!hasSeenKeepRunningGuide) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = SurfaceElevated,
+                        border = BorderStroke(1.dp, Mint.copy(alpha = 0.65f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Keep Karvat running in background",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Mint,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Allow unrestricted battery use (iQOO/vivo: background power + auto-start) so reminders fire with the screen locked.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                                    },
+                                    modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                                ) {
+                                    Text("Battery", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                            data = Uri.fromParts("package", context.packageName, null)
+                                        }
+                                        context.startActivity(intent)
+                                    },
+                                    modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                                ) {
+                                    Text("App info", maxLines = 1)
+                                }
+                                Button(
+                                    onClick = onDismissKeepRunningGuide,
+                                    modifier = Modifier.heightIn(min = 44.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = DarkInk)
+                                ) {
+                                    Text("Got it", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Active ProblemMonitor banners (each shows one clear action).
+                activeProblems.forEach { problem ->
+                    val accent = when (problem.severity) {
+                        ProblemSeverity.URGENT -> CoralAlert
+                        ProblemSeverity.WARNING -> AmberAccent
+                        ProblemSeverity.INFO -> PostureSky
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = accent.copy(alpha = 0.16f),
+                        border = BorderStroke(1.5.dp, accent)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                    Text(
+                                        text = problem.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = accent,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Clock still running",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        when (problem.action) {
+                                            ProblemAction.RECALIBRATE -> onOpenCalibrate()
+                                            ProblemAction.VIEW_FINE_CONTINUE -> viewModel.acknowledgePhoneMoved()
+                                            ProblemAction.CHECK_VIEW -> {
+                                                if (problem.type == karvat.core.care.ProblemType.PHONE_TILTED) {
+                                                    onOpenCalibrate()
+                                                } else {
+                                                    showCameraPreview = true
+                                                }
+                                            }
+                                            ProblemAction.PLUG_IN,
+                                            ProblemAction.COOL_DOWN -> onOpenStats()
+                                        }
+                                    },
+                                    modifier = Modifier.heightIn(min = 44.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = DarkInk)
+                                ) {
+                                    Text(problem.action.label, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                            }
+                            if (problem.type == karvat.core.care.ProblemType.PHONE_MOVED) {
+                                OutlinedButton(
+                                    onClick = viewModel::acknowledgePhoneMoved,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                                ) {
+                                    Text("View is fine, continue", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (permissionMissing && sourceMode == InputSourceMode.CAMERA) {

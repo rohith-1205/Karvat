@@ -53,6 +53,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import karvat.app.camera.CameraConfigStore
 import karvat.app.camera.CameraController
+import karvat.app.platform.MotionMonitor
 import karvat.app.platform.Speaker
 import karvat.app.pose.MediaPipePoseEngine
 import karvat.app.ui.theme.AmberAccent
@@ -169,6 +170,12 @@ fun CalibrateScreen(
     val posturePipeline = remember { PosturePipeline() }
     val sideRecorder = remember { SidePositionRecorder() }
     val offlineSpeaker = remember(context) { Speaker(context) }
+    val gravityMonitor = remember(context) { MotionMonitor(context) {} }
+
+    DisposableEffect(gravityMonitor) {
+        gravityMonitor.start()
+        onDispose { gravityMonitor.stop() }
+    }
 
     DisposableEffect(offlineSpeaker) {
         onDispose { offlineSpeaker.release() }
@@ -542,8 +549,16 @@ fun CalibrateScreen(
                 onSave = {
                     if (!isSaving) {
                         isSaving = true
+                        val savedGravity = gravityMonitor.currentGravitySnapshot()
+                        val savedTorsoCenter = latestFrameState?.let { frame ->
+                            posturePipeline.evaluate(frame, draftConfig).torsoCenter
+                        }
+                        val finalConfig = draftConfig.copy(
+                            calibGravity = savedGravity ?: draftConfig.calibGravity,
+                            calibTorsoCenter = savedTorsoCenter ?: draftConfig.calibTorsoCenter
+                        )
                         scope.launch {
-                            configStore.save(draftConfig)
+                            configStore.save(finalConfig)
                             posturePipeline.onCalibrationChanged()
                             onCalibrationChanged()
                             isSaving = false
