@@ -17,6 +17,7 @@ data class SessionEntity(
 data class CareEventEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val sessionId: String,
+    val patientId: String = LEGACY_PATIENT_ID,
     val type: String,
     val evidence: String?,
     val fromPosture: String?,
@@ -25,13 +26,15 @@ data class CareEventEntity(
     val confirmedAt: Long?,
     val dueAt: Long?,
     val onTime: Boolean?,
-    val previousDurationMs: Long? = null
+    val previousDurationMs: Long? = null,
+    val caregiverName: String? = null
 )
 
 @Entity(tableName = "alert")
 data class AlertEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val sessionId: String,
+    val patientId: String = LEGACY_PATIENT_ID,
     val dueAt: Long,
     val firedAt: Long,
     val level: Int,
@@ -46,6 +49,7 @@ data class AlertEntity(
 data class ObservationMinuteEntity(
     val sessionId: String,
     val minuteStart: Long,
+    val patientId: String = LEGACY_PATIENT_ID,
     val nSupine: Int,
     val nLeft: Int,
     val nRight: Int,
@@ -60,6 +64,7 @@ data class ObservationMinuteEntity(
 data class PerfSampleEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val sessionId: String,
+    val patientId: String = LEGACY_PATIENT_ID,
     val t: Long,
     val batteryPct: Int,
     val isCharging: Boolean = false,

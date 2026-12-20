@@ -94,6 +94,7 @@ private enum class CalibrationStep(val number: Int, val title: String) {
 fun CalibrateRoute(
     configStore: CameraConfigStore,
     runningClockDueAtMs: Long? = null,
+    startAtBackReference: Boolean = false,
     onCalibrationChanged: () -> Unit = {},
     onBack: () -> Unit,
     onSaved: () -> Unit = onBack
@@ -102,6 +103,7 @@ fun CalibrateRoute(
         CalibrateScreen(
             configStore = configStore,
             runningClockDueAtMs = runningClockDueAtMs,
+            startAtBackReference = startAtBackReference,
             onCalibrationChanged = onCalibrationChanged,
             onBack = onBack,
             onSaved = onSaved
@@ -114,6 +116,7 @@ fun CalibrateRoute(
 fun CalibrateScreen(
     configStore: CameraConfigStore,
     runningClockDueAtMs: Long? = null,
+    startAtBackReference: Boolean = false,
     onCalibrationChanged: () -> Unit = {},
     onBack: () -> Unit,
     onSaved: () -> Unit = onBack
@@ -129,7 +132,11 @@ fun CalibrateScreen(
         onDispose { view.keepScreenOn = previous }
     }
 
-    var step by remember { mutableStateOf(CalibrationStep.PLACE_PHONE) }
+    var step by remember(startAtBackReference) {
+        mutableStateOf(
+            if (startAtBackReference) CalibrationStep.CAPTURE_BACK else CalibrationStep.PLACE_PHONE
+        )
+    }
     var draftConfig by remember { mutableStateOf(CameraConfig()) }
     var previewQuad by remember { mutableStateOf(BedQuad.DEFAULT_CALIBRATION) }
     var latestFrame by remember { mutableStateOf<PoseFrame?>(null) }

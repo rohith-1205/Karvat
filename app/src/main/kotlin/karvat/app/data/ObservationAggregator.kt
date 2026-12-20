@@ -7,7 +7,10 @@ import karvat.core.model.PostureObservation
  * Aggregates per-frame [PostureObservation]s into 1-minute summaries so the database
  * never stores high-frequency frame rows.
  */
-class ObservationAggregator(private val sessionId: String) {
+class ObservationAggregator(
+    private val sessionId: String,
+    private val patientId: String = LEGACY_PATIENT_ID
+) {
 
     private var activeMinuteStart: Long? = null
     private var nSupine = 0
@@ -65,6 +68,7 @@ class ObservationAggregator(private val sessionId: String) {
             ObservationMinuteEntity(
                 sessionId = sessionId,
                 minuteStart = minuteStart,
+                patientId = patientId,
                 nSupine = nSupine,
                 nLeft = nLeft,
                 nRight = nRight,

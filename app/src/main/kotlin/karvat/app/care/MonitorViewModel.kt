@@ -11,7 +11,9 @@ import karvat.app.data.AppPreferencesStore
 import karvat.app.data.CareEventEntity
 import karvat.app.data.InputSourceMode
 import karvat.app.data.KarvatRepository
+import karvat.app.data.LEGACY_PATIENT_ID
 import karvat.app.data.ObservationAggregator
+import karvat.app.data.PatientProfile
 import karvat.app.data.PersistedEngineState
 import karvat.app.data.toPersistedState
 import karvat.app.data.toRestoredCareState
@@ -113,8 +115,11 @@ class MonitorViewModel(
     private var benchmarkJob: Job? = null
 
     private var currentPlan: CarePlan? = null
+    private var currentPatientId: String? = null
+    private var currentCaregiverName: String? = null
     private var currentSourceMode: InputSourceMode? = null
     private var currentTurnConfirmationMode: TurnConfirmationMode? = null
+    private var lastTurnObserveJob: Job? = null
     private var hasRestoredInitialState = false
     private var lastSavedPersistedState: PersistedEngineState? = null
     private var backgroundedSource = false
@@ -137,6 +142,9 @@ class MonitorViewModel(
 
     private val _sourceMode = MutableStateFlow(InputSourceMode.CAMERA)
     val sourceMode: StateFlow<InputSourceMode> = _sourceMode.asStateFlow()
+
+    private val _activeProfile = MutableStateFlow<PatientProfile?>(null)
+    val activeProfile: StateFlow<PatientProfile?> = _activeProfile.asStateFlow()
 
     private val _plan = MutableStateFlow<CarePlan?>(null)
     val plan: StateFlow<CarePlan?> = _plan.asStateFlow()
@@ -210,9 +218,6 @@ class MonitorViewModel(
             }
         }
         viewModelScope.launch {
-            repository.observeLatestResetTurn().collect { _lastTurnFromDb.value = it }
-        }
-        viewModelScope.launch {
             speaker.availability.collect { avail ->
                 val sid = activeSessionId
                 if (avail.initialized && sid != null) {
@@ -257,8 +262,12 @@ class MonitorViewModel(
                 )
 
                 val loadedPlan = prefs.carePlan
+                val resolvedPatientId = prefs.activePatientId ?: LEGACY_PATIENT_ID
+                _activeProfile.value = prefs.activeProfile
+                currentCaregiverName = prefs.activeProfile?.caregiverName
                 if (loadedPlan != null) {
                     syncSession(
+                        newPatientId = resolvedPatientId,
                         newPlan = loadedPlan,
                         newSourceMode = safeSourceMode,
                         newTurnConfirmationMode = prefs.turnConfirmationMode,
@@ -343,6 +352,17 @@ class MonitorViewModel(
 
     fun testVoice() {
         speaker.speakTestSample()
+    }
+
+    fun deletePatientData(patientId: String) {
+        viewModelScope.launch {
+            if (currentPatientId == patientId) {
+                teardownSession()
+                currentPatientId = null
+            }
+            repository.deletePatientData(patientId)
+            preferencesStore.deletePatientProfile(patientId)
+        }
     }
 
     fun confirm(side: Posture? = null) {
@@ -522,6 +542,7 @@ class MonitorViewModel(
     }
 
     private fun syncSession(
+        newPatientId: String,
         newPlan: CarePlan,
         newSourceMode: InputSourceMode,
         newTurnConfirmationMode: TurnConfirmationMode,
@@ -531,18 +552,41 @@ class MonitorViewModel(
         cameraSource.setDemoMode(newPlan.demoMode)
         fakeSource.setSampleIntervalMs(sampleMs)
 
-        val planChanged = currentPlan != newPlan
+        val patientChanged = currentPatientId != null && currentPatientId != newPatientId
+        val prevPlan = currentPlan
+        val scheduleChanged = prevPlan == null ||
+            prevPlan.intervalMin != newPlan.intervalMin ||
+            prevPlan.graceMin != newPlan.graceMin ||
+            prevPlan.demoMode != newPlan.demoMode
         val sourceChanged = currentSourceMode != newSourceMode
         val modeChanged = currentTurnConfirmationMode != newTurnConfirmationMode
-        if (!planChanged && !sourceChanged && !modeChanged && activeSession != null) {
+
+        // Alias-only edit for the active patient applies immediately without resetting the clock.
+        if (!patientChanged && !scheduleChanged && !sourceChanged && !modeChanged && activeSession != null) {
+            currentPlan = newPlan
+            currentPatientId = newPatientId
             return
         }
 
+        // Save outgoing patient's engine state before switching profiles.
+        if (patientChanged) {
+            val outgoingId = currentPatientId
+            val outgoingState = activeSession?.state?.value?.toPersistedState()
+            if (outgoingId != null && outgoingState != null) {
+                viewModelScope.launch {
+                    preferencesStore.saveEngineStateForPatient(outgoingId, outgoingState)
+                }
+            }
+            cameraSource.onCalibrationChanged()
+            lastSavedPersistedState = null
+        }
+
         val initialState = when {
+            patientChanged -> persistedOnDisk?.toRestoredCareState(newPlan)
             !hasRestoredInitialState && persistedOnDisk != null -> {
                 persistedOnDisk.toRestoredCareState(newPlan)
             }
-            !planChanged && (sourceChanged || modeChanged) -> {
+            !scheduleChanged && (sourceChanged || modeChanged) -> {
                 activeSession?.state?.value?.takeIf { it.type != CareStateType.SETUP }
             }
             else -> null
@@ -551,9 +595,16 @@ class MonitorViewModel(
 
         teardownSession()
 
+        currentPatientId = newPatientId
         currentPlan = newPlan
         currentSourceMode = newSourceMode
         currentTurnConfirmationMode = newTurnConfirmationMode
+        lastTurnObserveJob?.cancel()
+        lastTurnObserveJob = viewModelScope.launch {
+            repository.observeLatestResetTurnForPatient(newPatientId).collect {
+                _lastTurnFromDb.value = it
+            }
+        }
         perfMonitor.resetSession()
         synchronized(recentPosturesLock) {
             recentPostures.clear()
@@ -567,7 +618,7 @@ class MonitorViewModel(
         _sessionStartedAtMs.value = startedAt
         speaker.logSessionVoice(sessionId)
 
-        val sessionAggregator = ObservationAggregator(sessionId)
+        val sessionAggregator = ObservationAggregator(sessionId, newPatientId)
         aggregator = sessionAggregator
 
         val backendLabel = if (newSourceMode == InputSourceMode.FAKE) {
@@ -620,7 +671,7 @@ class MonitorViewModel(
                 val persisted = newState.toPersistedState()
                 if (persisted != lastSavedPersistedState) {
                     lastSavedPersistedState = persisted
-                    preferencesStore.saveEngineState(persisted)
+                    preferencesStore.saveEngineStateForPatient(newPatientId, persisted)
                 }
             }
         }
@@ -629,7 +680,8 @@ class MonitorViewModel(
         }
         eventStreamJob = viewModelScope.launch {
             session.eventStream.collect { event ->
-                handleCareEvent(sessionId, newPlan, event, session.state.value)
+                val activePlanNow = currentPlan ?: newPlan
+                handleCareEvent(sessionId, newPatientId, activePlanNow, event, session.state.value)
             }
         }
         obsForwardJob = viewModelScope.launch {
@@ -718,7 +770,8 @@ class MonitorViewModel(
         )
 
         if (forceInsert || thermalChanged) {
-            val sample = perfMonitor.captureSampleEntity(sessionId, clock.now())
+            val activePid = currentPatientId ?: LEGACY_PATIENT_ID
+            val sample = perfMonitor.captureSampleEntity(sessionId, clock.now()).copy(patientId = activePid)
             repository.insertPerfSample(sample)
         } else {
             perfMonitor.refreshSnapshot(clock.now())
@@ -774,12 +827,19 @@ class MonitorViewModel(
 
     private fun handleCareEvent(
         sessionId: String,
+        patientId: String,
         activePlan: CarePlan,
         event: CareEvent,
         stateSnapshot: CareState
     ) {
         viewModelScope.launch {
-            repository.recordCareEvent(sessionId, event, stateSnapshot)
+            repository.recordCareEvent(
+                sessionId = sessionId,
+                event = event,
+                currentState = stateSnapshot,
+                patientId = patientId,
+                caregiverName = currentCaregiverName
+            )
         }
 
         when (event) {

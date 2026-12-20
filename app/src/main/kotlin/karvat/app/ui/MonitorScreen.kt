@@ -43,6 +43,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -120,6 +121,9 @@ fun MonitorRoute(
     onOpenSettings: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenCalibrate: () -> Unit = {},
+    onEditPatientDetails: () -> Unit = {},
+    onSwitchPatient: () -> Unit = {},
+    onSaveCaregiverName: (String?) -> Unit = {},
     onBackToSetup: () -> Unit
 ) {
     MonitorScreen(
@@ -127,7 +131,10 @@ fun MonitorRoute(
         onOpenStats = onOpenStats,
         onOpenSettings = onOpenSettings,
         onOpenHistory = onOpenHistory,
-        onOpenCalibrate = onOpenCalibrate
+        onOpenCalibrate = onOpenCalibrate,
+        onEditPatientDetails = onEditPatientDetails,
+        onSwitchPatient = onSwitchPatient,
+        onSaveCaregiverName = onSaveCaregiverName
     )
 }
 
@@ -138,7 +145,10 @@ fun MonitorScreen(
     onOpenStats: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenHistory: () -> Unit,
-    onOpenCalibrate: () -> Unit = {}
+    onOpenCalibrate: () -> Unit = {},
+    onEditPatientDetails: () -> Unit = {},
+    onSwitchPatient: () -> Unit = {},
+    onSaveCaregiverName: (String?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -148,6 +158,7 @@ fun MonitorScreen(
     val lastTurnFromDb by viewModel.lastTurnFromDb.collectAsState()
     val latestObservation by viewModel.latestObservation.collectAsState()
     val sourceMode by viewModel.sourceMode.collectAsState()
+    val activeProfile by viewModel.activeProfile.collectAsState()
     val plan by viewModel.plan.collectAsState()
     val rotationOrder by viewModel.rotationOrder.collectAsState()
     val isCameraActive by viewModel.isCameraActive.collectAsState()
@@ -173,6 +184,7 @@ fun MonitorScreen(
     var lastTouchMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var isDimmed by remember { mutableStateOf(false) }
     var showManualSidePicker by remember { mutableStateOf(false) }
+    var showPatientSheet by remember { mutableStateOf(false) }
     var showCameraPreview by remember { mutableStateOf(true) }
 
     // Keep the screen awake at the bedside while monitoring.
@@ -262,9 +274,10 @@ fun MonitorScreen(
             ) {
                 MonitorTopBar(
                     stateType = careState.type,
-                    patientAlias = plan?.patientAlias ?: "Patient",
+                    patientAlias = plan?.patientAlias ?: activeProfile?.alias ?: "Patient",
                     selectedModel = selectedModel,
                     showCameraActiveDot = sourceMode == InputSourceMode.CAMERA && isCameraActive,
+                    onPatientClick = { showPatientSheet = true },
                     onOpenStats = onOpenStats,
                     onOpenHistory = onOpenHistory,
                     onOpenSettings = onOpenSettings
@@ -425,8 +438,90 @@ fun MonitorScreen(
             )
         }
 
+        if (showPatientSheet) {
+            PatientQuickSheet(
+                alias = plan?.patientAlias ?: activeProfile?.alias ?: "Patient",
+                initialCaregiverName = activeProfile?.caregiverName.orEmpty(),
+                onSaveCaregiverName = { name ->
+                    onSaveCaregiverName(name)
+                    showPatientSheet = false
+                },
+                onEditDetails = {
+                    showPatientSheet = false
+                    onEditPatientDetails()
+                },
+                onSwitchPatient = {
+                    showPatientSheet = false
+                    onSwitchPatient()
+                },
+                onDismiss = { showPatientSheet = false }
+            )
+        }
+
         if (isDimmed) {
             NightDimOverlay(onWake = wakeInteraction)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PatientQuickSheet(
+    alias: String,
+    initialCaregiverName: String,
+    onSaveCaregiverName: (String?) -> Unit,
+    onEditDetails: () -> Unit,
+    onSwitchPatient: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var caregiverText by remember(initialCaregiverName) { mutableStateOf(initialCaregiverName) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = SurfaceCard
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Patient · $alias",
+                style = MaterialTheme.typography.headlineSmall,
+                color = TextPrimary,
+                fontWeight = FontWeight.ExtraBold
+            )
+            OutlinedTextField(
+                value = caregiverText,
+                onValueChange = { caregiverText = it },
+                label = { Text("Caregiver name (optional)") },
+                placeholder = { Text("Shown as \"Confirmed by ...\" in history") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                onClick = { onSaveCaregiverName(caregiverText.trim().takeIf { it.isNotBlank() }) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = DarkInk)
+            ) {
+                Text("Save caregiver name", fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
+                onClick = onEditDetails,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
+            ) {
+                Text("Edit details", fontWeight = FontWeight.Bold, color = TextPrimary)
+            }
+            OutlinedButton(
+                onClick = onSwitchPatient,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.7f))
+            ) {
+                Text("Switch patient", fontWeight = FontWeight.Bold, color = AmberAccent)
+            }
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
@@ -438,6 +533,7 @@ private fun MonitorTopBar(
     patientAlias: String,
     selectedModel: SelectedModel,
     showCameraActiveDot: Boolean,
+    onPatientClick: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit
@@ -480,12 +576,23 @@ private fun MonitorTopBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = patientAlias,
-                style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary,
-                modifier = Modifier.align(Alignment.CenterVertically)
-            )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = SurfaceElevated,
+                border = BorderStroke(1.dp, Mint.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .align(Alignment.CenterVertically)
+                    .clickable(onClick = onPatientClick)
+                    .semantics { contentDescription = "Active patient $patientAlias. Tap to edit or switch patient." }
+            ) {
+                Text(
+                    text = patientAlias,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = SurfaceElevated,

@@ -42,10 +42,14 @@ import karvat.app.ui.DebugPoseRoute
 import karvat.app.ui.HistoryScreen
 import karvat.app.ui.InputSourcePolicy
 import karvat.app.ui.MonitorRoute
+import karvat.app.ui.NewPatientCalibrationChoiceScreen
 import karvat.app.ui.SettingsScreen
 import karvat.app.ui.StatsScreen
+import karvat.app.ui.SwitchPatientScreen
 import karvat.app.ui.theme.KarvatTheme
 import karvat.core.care.CareStateType
+import karvat.core.model.CarePlan
+import karvat.core.model.Posture
 import kotlinx.coroutines.launch
 
 private enum class AppSubScreen {
@@ -57,7 +61,11 @@ private enum class AppSubScreen {
     CALIBRATE,
     POSE_DEBUG,
     DATASET,
-    TRIALS
+    TRIALS,
+    SWITCH_PATIENT,
+    NEW_PATIENT_CONSENT,
+    NEW_PATIENT_PLAN,
+    NEW_PATIENT_CAL_CHOICE
 }
 
 class MainActivity : ComponentActivity() {
@@ -181,6 +189,12 @@ private fun MainMonitorFlow(
 
     var subScreen by remember { mutableStateOf(AppSubScreen.NONE) }
     var calibrateReturnScreen by remember { mutableStateOf(AppSubScreen.SETTINGS) }
+    var carePlanReturnScreen by remember { mutableStateOf(AppSubScreen.SETTINGS) }
+    var switchReturnScreen by remember { mutableStateOf(AppSubScreen.NONE) }
+    var calibrateStartAtBack by remember { mutableStateOf(false) }
+    var pendingNewConsentAt by remember { mutableStateOf<Long?>(null) }
+    var pendingNewPlan by remember { mutableStateOf<CarePlan?>(null) }
+    var pendingNewOrder by remember { mutableStateOf<List<Posture>>(emptyList()) }
 
     // Pause monitoring cleanly on app background / screen lock and re-check view on return.
     DisposableEffect(lifecycleOwner) {
@@ -220,13 +234,27 @@ private fun MainMonitorFlow(
             onOpenSettings = { subScreen = AppSubScreen.SETTINGS },
             onOpenHistory = { subScreen = AppSubScreen.HISTORY },
             onOpenCalibrate = {
+                calibrateStartAtBack = false
                 calibrateReturnScreen = AppSubScreen.NONE
                 subScreen = AppSubScreen.CALIBRATE
+            },
+            onEditPatientDetails = {
+                carePlanReturnScreen = AppSubScreen.NONE
+                subScreen = AppSubScreen.CARE_PLAN
+            },
+            onSwitchPatient = {
+                switchReturnScreen = AppSubScreen.NONE
+                subScreen = AppSubScreen.SWITCH_PATIENT
+            },
+            onSaveCaregiverName = { name ->
+                scope.launch { preferencesStore.updateCaregiverName(name) }
             },
             onBackToSetup = { subScreen = AppSubScreen.SETTINGS }
         )
         AppSubScreen.HISTORY -> HistoryScreen(
             repository = repository,
+            patientId = prefs.activePatientId,
+            patientAlias = prefs.carePlan?.patientAlias ?: prefs.activeProfile?.alias,
             onBack = { subScreen = AppSubScreen.NONE }
         )
         AppSubScreen.STATS -> StatsScreen(
@@ -250,6 +278,15 @@ private fun MainMonitorFlow(
             onSelectTurnConfirmationMode = { mode ->
                 scope.launch { preferencesStore.setTurnConfirmationMode(mode) }
             },
+            profiles = prefs.profiles,
+            activePatientId = prefs.activePatientId,
+            onSwitchPatient = {
+                switchReturnScreen = AppSubScreen.SETTINGS
+                subScreen = AppSubScreen.SWITCH_PATIENT
+            },
+            onDeletePatientData = { id ->
+                monitorViewModel.deletePatientData(id)
+            },
             onSelectSource = { mode ->
                 val safeMode = InputSourcePolicy.effectiveSourceMode(mode, BuildConfig.DEBUG)
                 scope.launch { preferencesStore.setSourceMode(safeMode) }
@@ -269,8 +306,12 @@ private fun MainMonitorFlow(
                 scope.launch { preferencesStore.setDemoMode(enabled) }
             },
             onOpenStats = { subScreen = AppSubScreen.STATS },
-            onOpenCarePlan = { subScreen = AppSubScreen.CARE_PLAN },
+            onOpenCarePlan = {
+                carePlanReturnScreen = AppSubScreen.SETTINGS
+                subScreen = AppSubScreen.CARE_PLAN
+            },
             onOpenCalibrate = {
+                calibrateStartAtBack = false
                 calibrateReturnScreen = AppSubScreen.SETTINGS
                 subScreen = AppSubScreen.CALIBRATE
             },
@@ -286,20 +327,92 @@ private fun MainMonitorFlow(
             onSave = { plan, order ->
                 scope.launch {
                     preferencesStore.saveCarePlan(plan, order)
-                    subScreen = AppSubScreen.SETTINGS
+                    subScreen = carePlanReturnScreen
                 }
             },
-            onCancel = { subScreen = AppSubScreen.SETTINGS }
+            onCancel = { subScreen = carePlanReturnScreen }
+        )
+        AppSubScreen.SWITCH_PATIENT -> SwitchPatientScreen(
+            profiles = prefs.profiles,
+            activePatientId = prefs.activePatientId,
+            onSelectExisting = { profile ->
+                if (profile.id != prefs.activePatientId) {
+                    scope.launch { preferencesStore.switchToPatient(profile.id) }
+                }
+                subScreen = AppSubScreen.NONE
+            },
+            onStartNewPatient = {
+                pendingNewConsentAt = null
+                pendingNewPlan = null
+                pendingNewOrder = emptyList()
+                subScreen = AppSubScreen.NEW_PATIENT_CONSENT
+            },
+            onBack = { subScreen = switchReturnScreen }
+        )
+        AppSubScreen.NEW_PATIENT_CONSENT -> ConsentScreen(
+            onAccept = {
+                pendingNewConsentAt = System.currentTimeMillis()
+                subScreen = AppSubScreen.NEW_PATIENT_PLAN
+            }
+        )
+        AppSubScreen.NEW_PATIENT_PLAN -> CarePlanScreen(
+            existingPlan = null,
+            existingRotationOrder = emptyList(),
+            showCancel = true,
+            onSave = { plan, order ->
+                pendingNewPlan = plan
+                pendingNewOrder = order
+                subScreen = AppSubScreen.NEW_PATIENT_CAL_CHOICE
+            },
+            onCancel = { subScreen = AppSubScreen.SWITCH_PATIENT }
+        )
+        AppSubScreen.NEW_PATIENT_CAL_CHOICE -> NewPatientCalibrationChoiceScreen(
+            patientAlias = pendingNewPlan?.patientAlias ?: "New patient",
+            onKeepCameraAndBed = {
+                val plan = pendingNewPlan ?: return@NewPatientCalibrationChoiceScreen
+                val consent = pendingNewConsentAt ?: System.currentTimeMillis()
+                scope.launch {
+                    preferencesStore.createAndSwitchToNewPatient(
+                        alias = plan.patientAlias,
+                        consentAtMs = consent,
+                        plan = plan,
+                        rotationOrder = pendingNewOrder
+                    )
+                    calibrateStartAtBack = true
+                    calibrateReturnScreen = AppSubScreen.NONE
+                    subScreen = AppSubScreen.CALIBRATE
+                }
+            },
+            onRecalibrateAll = {
+                val plan = pendingNewPlan ?: return@NewPatientCalibrationChoiceScreen
+                val consent = pendingNewConsentAt ?: System.currentTimeMillis()
+                scope.launch {
+                    preferencesStore.createAndSwitchToNewPatient(
+                        alias = plan.patientAlias,
+                        consentAtMs = consent,
+                        plan = plan,
+                        rotationOrder = pendingNewOrder
+                    )
+                    calibrateStartAtBack = false
+                    calibrateReturnScreen = AppSubScreen.NONE
+                    subScreen = AppSubScreen.CALIBRATE
+                }
+            }
         )
         AppSubScreen.CALIBRATE -> CalibrateRoute(
             configStore = configStore,
             runningClockDueAtMs = careState.dueAt.takeIf {
                 careState.type != CareStateType.SETUP && careState.type != CareStateType.PAUSED
             },
+            startAtBackReference = calibrateStartAtBack,
             onCalibrationChanged = monitorViewModel::onCalibrationChanged,
-            onBack = { subScreen = calibrateReturnScreen },
+            onBack = {
+                calibrateStartAtBack = false
+                subScreen = calibrateReturnScreen
+            },
             onSaved = {
                 monitorViewModel.onCalibrationChanged()
+                calibrateStartAtBack = false
                 scope.launch {
                     preferencesStore.markCalibrated()
                     subScreen = calibrateReturnScreen

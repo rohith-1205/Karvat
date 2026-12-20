@@ -69,6 +69,8 @@ import java.util.TimeZone
 @Composable
 fun HistoryScreen(
     repository: KarvatRepository,
+    patientId: String? = null,
+    patientAlias: String? = null,
     onBack: () -> Unit
 ) {
     val todayStartMs = remember { dayStartMillis(System.currentTimeMillis()) }
@@ -77,10 +79,20 @@ fun HistoryScreen(
     var showDatePicker by remember { mutableStateOf(false) }
 
     val rangeEndMs = selectedDayStartMs + ONE_DAY_MS
-    val events by repository.observeEventsForRange(selectedDayStartMs, rangeEndMs)
-        .collectAsState(initial = emptyList())
-    val alerts by repository.observeAlertsForRange(selectedDayStartMs, rangeEndMs)
-        .collectAsState(initial = emptyList())
+    val events by remember(repository, patientId, selectedDayStartMs, rangeEndMs) {
+        if (patientId != null) {
+            repository.observeEventsForPatientInRange(patientId, selectedDayStartMs, rangeEndMs)
+        } else {
+            repository.observeEventsForRange(selectedDayStartMs, rangeEndMs)
+        }
+    }.collectAsState(initial = emptyList())
+    val alerts by remember(repository, patientId, selectedDayStartMs, rangeEndMs) {
+        if (patientId != null) {
+            repository.observeAlertsForPatientInRange(patientId, selectedDayStartMs, rangeEndMs)
+        } else {
+            repository.observeAlertsForRange(selectedDayStartMs, rangeEndMs)
+        }
+    }.collectAsState(initial = emptyList())
 
     val nowMs = System.currentTimeMillis()
     val summary = remember(events, nowMs) {
@@ -109,7 +121,7 @@ fun HistoryScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Turn history",
+                        text = if (!patientAlias.isNullOrBlank()) "$patientAlias · History" else "Turn history",
                         modifier = Modifier.weight(1f).padding(end = 10.dp),
                         style = MaterialTheme.typography.displaySmall,
                         color = MaterialTheme.colorScheme.onBackground
@@ -402,6 +414,16 @@ private fun TurnTimelineCard(item: HistoryTimelineItem.TurnRow) {
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold
                 )
+                if (!item.caregiverName.isNullOrBlank() &&
+                    (item.evidence == Evidence.VERIFIED || item.evidence == Evidence.CAREGIVER_ONLY)
+                ) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Confirmed by ${item.caregiverName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
             }
 
             Surface(

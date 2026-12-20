@@ -24,7 +24,8 @@ sealed class HistoryTimelineItem {
         val toPosture: String?,
         val onTime: Boolean,
         val previousDurationMs: Long? = null,
-        val isPendingChange: Boolean = false
+        val isPendingChange: Boolean = false,
+        val caregiverName: String? = null
     ) : HistoryTimelineItem()
 
     data class AlertRow(
@@ -125,7 +126,8 @@ fun buildHistoryTimeline(
                     toPosture = entity.toPosture,
                     onTime = entity.onTime == true,
                     previousDurationMs = entity.previousDurationMs,
-                    isPendingChange = false
+                    isPendingChange = false,
+                    caregiverName = entity.caregiverName
                 )
             }
             TYPE_CHANGE_DETECTED -> {
@@ -139,7 +141,8 @@ fun buildHistoryTimeline(
                     toPosture = entity.toPosture,
                     onTime = entity.onTime == true,
                     previousDurationMs = entity.previousDurationMs,
-                    isPendingChange = entity.evidence == null
+                    isPendingChange = entity.evidence == null,
+                    caregiverName = entity.caregiverName
                 )
             }
             else -> null

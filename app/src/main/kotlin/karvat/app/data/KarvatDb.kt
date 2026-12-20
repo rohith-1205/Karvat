@@ -26,7 +26,7 @@ abstract class KarvatDb : RoomDatabase() {
     abstract fun perfSampleDao(): PerfSampleDao
 
     companion object {
-        const val SCHEMA_VERSION = 3
+        const val SCHEMA_VERSION = 4
         private const val DB_NAME = "karvat.db"
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -42,6 +42,17 @@ abstract class KarvatDb : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val defaultId = LEGACY_PATIENT_ID
+                db.execSQL("ALTER TABLE care_event ADD COLUMN patientId TEXT NOT NULL DEFAULT '$defaultId'")
+                db.execSQL("ALTER TABLE care_event ADD COLUMN caregiverName TEXT")
+                db.execSQL("ALTER TABLE alert ADD COLUMN patientId TEXT NOT NULL DEFAULT '$defaultId'")
+                db.execSQL("ALTER TABLE observation_minute ADD COLUMN patientId TEXT NOT NULL DEFAULT '$defaultId'")
+                db.execSQL("ALTER TABLE perf_sample ADD COLUMN patientId TEXT NOT NULL DEFAULT '$defaultId'")
+            }
+        }
+
         @Volatile
         private var instance: KarvatDb? = null
 
@@ -52,7 +63,7 @@ abstract class KarvatDb : RoomDatabase() {
                     KarvatDb::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }

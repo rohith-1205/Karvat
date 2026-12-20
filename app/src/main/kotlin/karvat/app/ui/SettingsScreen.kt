@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -27,13 +28,19 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import karvat.app.BuildConfig
 import karvat.app.data.InputSourceMode
+import karvat.app.data.PatientProfile
 import karvat.app.debug.DebugSettingsButton
 import karvat.app.debug.DebugTrialsButton
 import karvat.app.debug.IS_DEBUG_BUILD
@@ -68,6 +75,10 @@ fun SettingsScreen(
     gpuBlocked: Boolean = false,
     turnConfirmationMode: TurnConfirmationMode = TurnConfirmationMode.ASK_CAREGIVER,
     onSelectTurnConfirmationMode: (TurnConfirmationMode) -> Unit = {},
+    profiles: List<PatientProfile> = emptyList(),
+    activePatientId: String? = null,
+    onSwitchPatient: () -> Unit = {},
+    onDeletePatientData: (String) -> Unit = {},
     onSelectSource: (InputSourceMode) -> Unit,
     onSelectVoiceLanguage: (VoiceLanguage) -> Unit,
     onTestVoice: () -> Unit,
@@ -96,11 +107,138 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            var showDeletePicker by remember { mutableStateOf(false) }
+            var pendingDeleteProfile by remember { mutableStateOf<PatientProfile?>(null) }
+            var confirmDeleteFinal by remember { mutableStateOf(false) }
+
             Text(
                 text = "Settings",
                 style = MaterialTheme.typography.displaySmall,
                 color = MaterialTheme.colorScheme.onBackground
             )
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Patient",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Mint,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Active: ${plan?.patientAlias ?: profiles.firstOrNull { it.id == activePatientId }?.alias ?: "--"}",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenCarePlan,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) {
+                            Text("Edit details", maxLines = 1)
+                        }
+                        Button(
+                            onClick = onSwitchPatient,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = DarkInk)
+                        ) {
+                            Text("Switch patient", fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { showDeletePicker = true },
+                        enabled = profiles.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        border = BorderStroke(1.dp, CoralAlert.copy(alpha = 0.7f))
+                    ) {
+                        Text("Delete a patient's data", color = CoralAlert, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            if (showDeletePicker) {
+                AlertDialog(
+                    onDismissRequest = { showDeletePicker = false },
+                    title = { Text("Choose patient to delete") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            profiles.forEach { profile ->
+                                OutlinedButton(
+                                    onClick = {
+                                        showDeletePicker = false
+                                        pendingDeleteProfile = profile
+                                        confirmDeleteFinal = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(profile.alias)
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {},
+                    dismissButton = {
+                        TextButton(onClick = { showDeletePicker = false }) { Text("Cancel") }
+                    }
+                )
+            }
+
+            val deleteTarget = pendingDeleteProfile
+            if (deleteTarget != null && !confirmDeleteFinal) {
+                AlertDialog(
+                    onDismissRequest = { pendingDeleteProfile = null },
+                    title = { Text("Delete ${deleteTarget.alias}'s data?") },
+                    text = {
+                        Text("This will permanently remove all history, alerts, and stats for ${deleteTarget.alias} only. Other patients are untouched.")
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = { confirmDeleteFinal = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = CoralAlert, contentColor = DarkInk)
+                        ) { Text("Continue") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingDeleteProfile = null }) { Text("Cancel") }
+                    }
+                )
+            }
+            if (deleteTarget != null && confirmDeleteFinal) {
+                AlertDialog(
+                    onDismissRequest = {
+                        pendingDeleteProfile = null
+                        confirmDeleteFinal = false
+                    },
+                    title = { Text("Confirm permanent deletion") },
+                    text = { Text("Tap Delete forever to erase ${deleteTarget.alias} and all of their records from this phone.") },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                onDeletePatientData(deleteTarget.id)
+                                pendingDeleteProfile = null
+                                confirmDeleteFinal = false
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = CoralAlert, contentColor = DarkInk)
+                        ) { Text("Delete forever", fontWeight = FontWeight.Bold) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            pendingDeleteProfile = null
+                            confirmDeleteFinal = false
+                        }) { Text("Cancel") }
+                    }
+                )
+            }
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),
