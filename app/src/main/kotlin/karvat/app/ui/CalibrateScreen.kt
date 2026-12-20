@@ -53,12 +53,17 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import karvat.app.camera.CameraConfigStore
 import karvat.app.camera.CameraController
+import karvat.app.platform.MotionMonitor
 import karvat.app.platform.Speaker
 import karvat.app.pose.MediaPipePoseEngine
 import karvat.app.ui.theme.AmberAccent
 import karvat.app.ui.theme.DarkInk
 import karvat.app.ui.theme.DeepTeal
 import karvat.app.ui.theme.Mint
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import karvat.app.R
 import karvat.core.Config
 import karvat.core.model.PoseFrame
 import karvat.core.model.Posture
@@ -169,6 +174,12 @@ fun CalibrateScreen(
     val posturePipeline = remember { PosturePipeline() }
     val sideRecorder = remember { SidePositionRecorder() }
     val offlineSpeaker = remember(context) { Speaker(context) }
+    val gravityMonitor = remember(context) { MotionMonitor(context) {} }
+
+    DisposableEffect(gravityMonitor) {
+        gravityMonitor.start()
+        onDispose { gravityMonitor.stop() }
+    }
 
     DisposableEffect(offlineSpeaker) {
         onDispose { offlineSpeaker.release() }
@@ -468,6 +479,40 @@ fun CalibrateScreen(
                         bedQuad = FrameMapping.previewQuadToBedQuad(resetQuad, draftConfig.extraRotationDeg)
                     )
                 },
+                onNudgeCorner = { cornerIdx, dx, dy ->
+                    val moved = when (cornerIdx) {
+                        0 -> previewQuad.copy(
+                            topLeft = karvat.core.posture.Point2D(
+                                (previewQuad.topLeft.x + dx).coerceIn(0f, 1f),
+                                (previewQuad.topLeft.y + dy).coerceIn(0f, 1f)
+                            )
+                        )
+                        1 -> previewQuad.copy(
+                            topRight = karvat.core.posture.Point2D(
+                                (previewQuad.topRight.x + dx).coerceIn(0f, 1f),
+                                (previewQuad.topRight.y + dy).coerceIn(0f, 1f)
+                            )
+                        )
+                        2 -> previewQuad.copy(
+                            bottomRight = karvat.core.posture.Point2D(
+                                (previewQuad.bottomRight.x + dx).coerceIn(0f, 1f),
+                                (previewQuad.bottomRight.y + dy).coerceIn(0f, 1f)
+                            )
+                        )
+                        else -> previewQuad.copy(
+                            bottomLeft = karvat.core.posture.Point2D(
+                                (previewQuad.bottomLeft.x + dx).coerceIn(0f, 1f),
+                                (previewQuad.bottomLeft.y + dy).coerceIn(0f, 1f)
+                            )
+                        )
+                    }
+                    if (moved.isValid()) {
+                        previewQuad = moved
+                        draftConfig = draftConfig.copy(
+                            bedQuad = FrameMapping.previewQuadToBedQuad(moved, draftConfig.extraRotationDeg)
+                        )
+                    }
+                },
                 onCaptureBack = {
                     captureProgress = 0f
                     captureSamples = emptyList()
@@ -542,8 +587,16 @@ fun CalibrateScreen(
                 onSave = {
                     if (!isSaving) {
                         isSaving = true
+                        val savedGravity = gravityMonitor.currentGravitySnapshot()
+                        val savedTorsoCenter = latestFrameState?.let { frame ->
+                            posturePipeline.evaluate(frame, draftConfig).torsoCenter
+                        }
+                        val finalConfig = draftConfig.copy(
+                            calibGravity = savedGravity ?: draftConfig.calibGravity,
+                            calibTorsoCenter = savedTorsoCenter ?: draftConfig.calibTorsoCenter
+                        )
                         scope.launch {
-                            configStore.save(draftConfig)
+                            configStore.save(finalConfig)
                             posturePipeline.onCalibrationChanged()
                             onCalibrationChanged()
                             isSaving = false
@@ -889,6 +942,7 @@ private fun CalibrationControls(
     showAdvancedSwap: Boolean,
     onRotate: () -> Unit,
     onResetBed: () -> Unit,
+    onNudgeCorner: (Int, Float, Float) -> Unit = { _, _, _ -> },
     onCaptureBack: () -> Unit,
     onSelectSideTarget: (SideTarget) -> Unit,
     onStartRecordSide: (SideTarget) -> Unit,
@@ -920,13 +974,70 @@ private fun CalibrationControls(
                 }
             }
             CalibrationStep.MARK_BED -> {
-                OutlinedButton(
-                    onClick = onResetBed,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                ) {
-                    Text("Reset shape", color = Color.White)
+                var selectedCorner by remember { mutableStateOf(0) } // 0=TL, 1=TR, 2=BR, 3=BL
+                val step = 0.02f
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.corner_adjust_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Mint
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            0 to stringResource(R.string.corner_top_left),
+                            1 to stringResource(R.string.corner_top_right),
+                            2 to stringResource(R.string.corner_bottom_right),
+                            3 to stringResource(R.string.corner_bottom_left)
+                        ).forEach { (idx, label) ->
+                            val selected = selectedCorner == idx
+                            OutlinedButton(
+                                onClick = { selectedCorner = idx },
+                                modifier = Modifier.weight(1f).height(48.dp),
+                                border = BorderStroke(
+                                    if (selected) 2.dp else 1.dp,
+                                    if (selected) Mint else Color.White.copy(alpha = 0.4f)
+                                )
+                            ) {
+                                Text(label, color = if (selected) Mint else Color.White, maxLines = 1)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val upDesc = stringResource(R.string.cd_nudge_up)
+                        val downDesc = stringResource(R.string.cd_nudge_down)
+                        val leftDesc = stringResource(R.string.cd_nudge_left)
+                        val rightDesc = stringResource(R.string.cd_nudge_right)
+                        OutlinedButton(
+                            onClick = { onNudgeCorner(selectedCorner, -step, 0f) },
+                            modifier = Modifier.weight(1f).height(48.dp).semantics { contentDescription = leftDesc }
+                        ) { Text("←", color = Color.White) }
+                        OutlinedButton(
+                            onClick = { onNudgeCorner(selectedCorner, 0f, -step) },
+                            modifier = Modifier.weight(1f).height(48.dp).semantics { contentDescription = upDesc }
+                        ) { Text("↑", color = Color.White) }
+                        OutlinedButton(
+                            onClick = { onNudgeCorner(selectedCorner, 0f, step) },
+                            modifier = Modifier.weight(1f).height(48.dp).semantics { contentDescription = downDesc }
+                        ) { Text("↓", color = Color.White) }
+                        OutlinedButton(
+                            onClick = { onNudgeCorner(selectedCorner, step, 0f) },
+                            modifier = Modifier.weight(1f).height(48.dp).semantics { contentDescription = rightDesc }
+                        ) { Text("→", color = Color.White) }
+                    }
+                    OutlinedButton(
+                        onClick = onResetBed,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Text("Reset shape", color = Color.White)
+                    }
                 }
             }
             CalibrationStep.CAPTURE_BACK -> {

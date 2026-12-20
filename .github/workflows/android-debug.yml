@@ -36,6 +36,11 @@ jobs:
           fi
           ls -lh app/src/main/assets/pose_landmarker_lite.task
 
+      - name: Check localized screens for hard-coded Text literals
+        run: |
+          chmod +x scripts/check_hardcoded_strings.sh
+          bash scripts/check_hardcoded_strings.sh
+
       - name: Run unit tests and build universal debug APK
         run: |
           chmod +x gradlew

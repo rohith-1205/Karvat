@@ -1,11 +1,24 @@
 package karvat.app
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,11 +52,15 @@ import karvat.app.ui.CalibrateRoute
 import karvat.app.ui.CarePlanScreen
 import karvat.app.ui.ConsentScreen
 import karvat.app.ui.DebugPoseRoute
+import karvat.app.ui.HelpScreen
 import karvat.app.ui.HistoryScreen
 import karvat.app.ui.InputSourcePolicy
 import karvat.app.ui.MonitorRoute
 import karvat.app.ui.NewPatientCalibrationChoiceScreen
+import karvat.app.ui.OnboardingGuideScreen
+import karvat.app.ui.ReportsScreen
 import karvat.app.ui.SettingsScreen
+import karvat.app.platform.VoiceLanguage
 import karvat.app.ui.StatsScreen
 import karvat.app.ui.SwitchPatientScreen
 import karvat.app.ui.theme.KarvatTheme
@@ -52,11 +69,20 @@ import karvat.core.model.CarePlan
 import karvat.core.model.Posture
 import kotlinx.coroutines.launch
 
+private fun voiceLanguageForTag(tag: String): VoiceLanguage = when (tag) {
+    "ta" -> VoiceLanguage.TAMIL
+    "hi" -> VoiceLanguage.HINDI
+    else -> VoiceLanguage.ENGLISH
+}
+
 private enum class AppSubScreen {
     NONE,
     HISTORY,
     STATS,
     SETTINGS,
+    HELP,
+    GUIDE,
+    REPORTS,
     CARE_PLAN,
     CALIBRATE,
     POSE_DEBUG,
@@ -68,7 +94,7 @@ private enum class AppSubScreen {
     NEW_PATIENT_CAL_CHOICE
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val bgArgb = AndroidColor.rgb(0x07, 0x0B, 0x14)
@@ -116,7 +142,31 @@ private fun KarvatAppRoot(
         return
     }
 
+    // Default first launch explicitly to English even if the phone system locale is different.
+    LaunchedEffect(prefs.hasChosenLanguage, prefs.appLanguageTag) {
+        val targetTag = if (prefs.hasChosenLanguage) prefs.appLanguageTag else "en"
+        val currentTags = AppCompatDelegate.getApplicationLocales().toLanguageTags()
+        if (currentTags != targetTag) {
+            AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(targetTag))
+        }
+    }
+
     when {
+        !prefs.hasCompletedGuide -> {
+            OnboardingGuideScreen(
+                selectedLanguageTag = prefs.appLanguageTag,
+                onSelectLanguage = { tag ->
+                    scope.launch {
+                        preferencesStore.setAppLanguageTag(tag)
+                        preferencesStore.setVoiceLanguage(voiceLanguageForTag(tag))
+                        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tag))
+                    }
+                },
+                onComplete = {
+                    scope.launch { preferencesStore.markGuideCompleted() }
+                }
+            )
+        }
         !prefs.hasConsent -> {
             ConsentScreen(
                 onAccept = {
@@ -168,7 +218,7 @@ private fun MainMonitorFlow(
     repository: KarvatRepository
 ) {
     val scope = rememberCoroutineScope()
-    val activity = LocalContext.current as ComponentActivity
+    val activity = LocalContext.current as AppCompatActivity
     val lifecycleOwner = LocalLifecycleOwner.current
     val appContext = activity.applicationContext
     val monitorViewModel = remember(activity) {
@@ -195,8 +245,19 @@ private fun MainMonitorFlow(
     var pendingNewConsentAt by remember { mutableStateOf<Long?>(null) }
     var pendingNewPlan by remember { mutableStateOf<CarePlan?>(null) }
     var pendingNewOrder by remember { mutableStateOf<List<Posture>>(emptyList()) }
+    var showNotificationRationale by remember { mutableStateOf(false) }
+    var askedNotificationThisSession by remember { mutableStateOf(false) }
 
-    // Pause monitoring cleanly on app background / screen lock and re-check view on return.
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        askedNotificationThisSession = true
+        if (prefs.carePlan != null && careState.type != CareStateType.PAUSED) {
+            monitorViewModel.startForegroundMonitoring()
+        }
+    }
+
+    // MonitoringService keeps watching in background; fallback runs only when service is not active.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -212,19 +273,75 @@ private fun MainMonitorFlow(
     }
 
     val safeSourceMode = InputSourcePolicy.effectiveSourceMode(prefs.sourceMode, BuildConfig.DEBUG)
-    // Keep CameraPostureSource attached across Monitor/Stats/Trials, but release for preview tools.
+    // Stop the camera foreground service only while preview tools own the camera.
     val subScreenOwnsCamera = subScreen == AppSubScreen.CALIBRATE ||
         subScreen == AppSubScreen.POSE_DEBUG ||
         subScreen == AppSubScreen.DATASET
-    DisposableEffect(lifecycleOwner, safeSourceMode, subScreenOwnsCamera) {
-        if (safeSourceMode == InputSourceMode.CAMERA && !subScreenOwnsCamera) {
+    val isServiceRunning by monitorViewModel.isServiceRunning.collectAsState()
+
+    LaunchedEffect(safeSourceMode, subScreenOwnsCamera, careState.type, prefs.carePlan) {
+        val shouldRunService = safeSourceMode == InputSourceMode.CAMERA &&
+            !subScreenOwnsCamera &&
+            prefs.carePlan != null &&
+            careState.type != CareStateType.PAUSED
+        if (shouldRunService) {
+            val needsNotifPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    appContext,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            if (needsNotifPermission && !askedNotificationThisSession) {
+                showNotificationRationale = true
+            } else {
+                monitorViewModel.startForegroundMonitoring()
+            }
+        } else if (subScreenOwnsCamera) {
+            monitorViewModel.stopForegroundMonitoring()
+        }
+    }
+
+    if (showNotificationRationale) {
+        AlertDialog(
+            onDismissRequest = {
+                showNotificationRationale = false
+                askedNotificationThisSession = true
+                monitorViewModel.startForegroundMonitoring()
+            },
+            title = { Text("Allow notifications") },
+            text = {
+                Text("Karvat uses notifications to keep monitoring active and send turn reminders when your screen is locked.")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showNotificationRationale = false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        monitorViewModel.startForegroundMonitoring()
+                    }
+                }) {
+                    Text("Allow")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showNotificationRationale = false
+                    askedNotificationThisSession = true
+                    monitorViewModel.startForegroundMonitoring()
+                }) {
+                    Text("Not now")
+                }
+            }
+        )
+    }
+
+    DisposableEffect(lifecycleOwner, safeSourceMode, subScreenOwnsCamera, isServiceRunning) {
+        if (safeSourceMode == InputSourceMode.CAMERA && !subScreenOwnsCamera && !isServiceRunning) {
             monitorViewModel.attachCameraLifecycle(lifecycleOwner)
-        } else {
+        } else if (subScreenOwnsCamera) {
             monitorViewModel.detachCameraLifecycle()
         }
-        onDispose {
-            monitorViewModel.detachCameraLifecycle()
-        }
+        onDispose { }
     }
 
     when (subScreen) {
@@ -234,6 +351,7 @@ private fun MainMonitorFlow(
             onOpenSettings = { subScreen = AppSubScreen.SETTINGS },
             onOpenHistory = { subScreen = AppSubScreen.HISTORY },
             onOpenCalibrate = {
+                monitorViewModel.stopForegroundMonitoring()
                 calibrateStartAtBack = false
                 calibrateReturnScreen = AppSubScreen.NONE
                 subScreen = AppSubScreen.CALIBRATE
@@ -243,8 +361,13 @@ private fun MainMonitorFlow(
                 subScreen = AppSubScreen.CARE_PLAN
             },
             onSwitchPatient = {
+                monitorViewModel.stopForegroundMonitoring()
                 switchReturnScreen = AppSubScreen.NONE
                 subScreen = AppSubScreen.SWITCH_PATIENT
+            },
+            hasSeenKeepRunningGuide = prefs.hasSeenKeepRunningGuide,
+            onDismissKeepRunningGuide = {
+                scope.launch { preferencesStore.markKeepRunningGuideSeen() }
             },
             onSaveCaregiverName = { name ->
                 scope.launch { preferencesStore.updateCaregiverName(name) }
@@ -255,6 +378,7 @@ private fun MainMonitorFlow(
             repository = repository,
             patientId = prefs.activePatientId,
             patientAlias = prefs.carePlan?.patientAlias ?: prefs.activeProfile?.alias,
+            onCreateReport = { subScreen = AppSubScreen.REPORTS },
             onBack = { subScreen = AppSubScreen.NONE }
         )
         AppSubScreen.STATS -> StatsScreen(
@@ -278,9 +402,25 @@ private fun MainMonitorFlow(
             onSelectTurnConfirmationMode = { mode ->
                 scope.launch { preferencesStore.setTurnConfirmationMode(mode) }
             },
+            muteNonCriticalProblemVoice = prefs.muteNonCriticalProblemVoice,
+            onToggleMuteNonCriticalProblemVoice = { muted ->
+                scope.launch { preferencesStore.setMuteNonCriticalProblemVoice(muted) }
+            },
+            appLanguageTag = prefs.appLanguageTag,
+            onSelectAppLanguage = { tag ->
+                scope.launch {
+                    preferencesStore.setAppLanguageTag(tag)
+                    preferencesStore.setVoiceLanguage(voiceLanguageForTag(tag))
+                    AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tag))
+                }
+            },
+            onOpenGuide = { subScreen = AppSubScreen.GUIDE },
+            onOpenHelp = { subScreen = AppSubScreen.HELP },
+            onOpenReports = { subScreen = AppSubScreen.REPORTS },
             profiles = prefs.profiles,
             activePatientId = prefs.activePatientId,
             onSwitchPatient = {
+                monitorViewModel.stopForegroundMonitoring()
                 switchReturnScreen = AppSubScreen.SETTINGS
                 subScreen = AppSubScreen.SWITCH_PATIENT
             },
@@ -319,6 +459,27 @@ private fun MainMonitorFlow(
             onOpenDataset = { subScreen = AppSubScreen.DATASET },
             onOpenTrials = { subScreen = AppSubScreen.TRIALS },
             onBack = { subScreen = AppSubScreen.NONE }
+        )
+        AppSubScreen.REPORTS -> ReportsScreen(
+            repository = repository,
+            patientId = prefs.activePatientId ?: "legacy",
+            carePlan = prefs.carePlan,
+            rotationOrder = prefs.rotationOrder,
+            onBack = { subScreen = AppSubScreen.NONE }
+        )
+        AppSubScreen.HELP -> HelpScreen(
+            onBack = { subScreen = AppSubScreen.SETTINGS }
+        )
+        AppSubScreen.GUIDE -> OnboardingGuideScreen(
+            selectedLanguageTag = prefs.appLanguageTag,
+            onSelectLanguage = { tag ->
+                scope.launch {
+                    preferencesStore.setAppLanguageTag(tag)
+                    preferencesStore.setVoiceLanguage(voiceLanguageForTag(tag))
+                    AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tag))
+                }
+            },
+            onComplete = { subScreen = AppSubScreen.SETTINGS }
         )
         AppSubScreen.CARE_PLAN -> CarePlanScreen(
             existingPlan = prefs.carePlan,

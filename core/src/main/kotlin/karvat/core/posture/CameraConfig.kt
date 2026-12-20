@@ -29,7 +29,11 @@ data class CameraConfig(
     /** Calibrated signed roll angle (deg) recorded while the patient lies on their LEFT side. */
     val leftRollRefDeg: Float? = null,
     /** Calibrated signed roll angle (deg) recorded while the patient lies on their RIGHT side. */
-    val rightRollRefDeg: Float? = null
+    val rightRollRefDeg: Float? = null,
+    /** Calibrated accelerometer gravity vector saved with the bed setup for PHONE_MOVED checks. */
+    val calibGravity: Vec3? = null,
+    /** Calibrated normalized torso center saved with the bed setup for PHONE_MOVED checks. */
+    val calibTorsoCenter: Point2D? = null
 ) {
     /** True when both LEFT and RIGHT side roll references have been calibrated for this phone/bed. */
     fun hasBothSideRefs(): Boolean = leftRollRefDeg != null && rightRollRefDeg != null

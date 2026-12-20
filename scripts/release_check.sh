@@ -47,18 +47,24 @@ else
 fi
 
 echo "$PERMS" | grep -qx "android.permission.INTERNET" && fail "Permissions" "android.permission.INTERNET is present!"
-echo "$PERMS" | grep -qx "android.permission.POST_NOTIFICATIONS" && fail "Permissions" "POST_NOTIFICATIONS declared but app posts no notifications"
+echo "$PERMS" | grep -qx "android.permission.ACCESS_NETWORK_STATE" && fail "Permissions" "android.permission.ACCESS_NETWORK_STATE is present!"
+echo "$PERMS" | grep -qx "android.permission.ACTIVITY_RECOGNITION" && fail "Permissions" "android.permission.ACTIVITY_RECOGNITION should not be declared!"
 
 while IFS= read -r perm; do
   [[ -z "$perm" ]] && continue
   case "$perm" in
-    android.permission.CAMERA|android.permission.VIBRATE) ;;
+    android.permission.CAMERA|\
+    android.permission.VIBRATE|\
+    android.permission.FOREGROUND_SERVICE|\
+    android.permission.FOREGROUND_SERVICE_CAMERA|\
+    android.permission.POST_NOTIFICATIONS|\
+    android.permission.RECEIVE_BOOT_COMPLETED) ;;
     # Merged automatically by androidx.core (signature-level internal permission, not network/dangerous).
     karvat.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION) ;;
     *) fail "Permissions" "Unexpected permission: $perm" ;;
   esac
 done <<< "$PERMS"
-pass "Permissions" "Only CAMERA, VIBRATE, and AndroidX signature permission; no INTERNET"
+pass "Permissions" "CAMERA, VIBRATE, FGS_CAMERA, POST_NOTIFICATIONS, BOOT only; no INTERNET"
 
 # 2. Model checks (metadata-based)
 echo "==> Checking model assets & ModelPolicy..."

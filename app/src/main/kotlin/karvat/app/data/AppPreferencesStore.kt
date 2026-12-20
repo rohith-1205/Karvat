@@ -41,6 +41,11 @@ data class AppPreferences(
     val preferGpu: Boolean = false,
     val gpuBlockedMessage: String? = null,
     val turnConfirmationMode: TurnConfirmationMode = TurnConfirmationMode.ASK_CAREGIVER,
+    val muteNonCriticalProblemVoice: Boolean = false,
+    val hasSeenKeepRunningGuide: Boolean = false,
+    val hasCompletedGuide: Boolean = false,
+    val appLanguageTag: String = "en",
+    val hasChosenLanguage: Boolean = false,
     val persistedEngineState: PersistedEngineState? = null,
     val profiles: List<PatientProfile> = emptyList(),
     val activePatientId: String? = null
@@ -130,6 +135,11 @@ class AppPreferencesStore(private val context: Context) {
             preferGpu = preferGpu && gpuBlockedMessage == null,
             gpuBlockedMessage = gpuBlockedMessage,
             turnConfirmationMode = turnConfirmationMode,
+            muteNonCriticalProblemVoice = prefs[KEY_MUTE_NON_CRITICAL_PROBLEM_VOICE] ?: false,
+            hasSeenKeepRunningGuide = prefs[KEY_SEEN_KEEP_RUNNING_GUIDE] ?: false,
+            hasCompletedGuide = prefs[KEY_COMPLETED_GUIDE] ?: false,
+            appLanguageTag = prefs[KEY_APP_LANGUAGE_TAG] ?: "en",
+            hasChosenLanguage = prefs[KEY_HAS_CHOSEN_LANGUAGE] ?: false,
             persistedEngineState = effectiveEngineState,
             profiles = profiles,
             activePatientId = activeId
@@ -366,6 +376,35 @@ class AppPreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun setMuteNonCriticalProblemVoice(muted: Boolean) {
+        context.appPreferencesDataStore.edit { prefs ->
+            prefs[KEY_MUTE_NON_CRITICAL_PROBLEM_VOICE] = muted
+        }
+    }
+
+    suspend fun markKeepRunningGuideSeen() {
+        context.appPreferencesDataStore.edit { prefs ->
+            prefs[KEY_SEEN_KEEP_RUNNING_GUIDE] = true
+        }
+    }
+
+    suspend fun markGuideCompleted() {
+        context.appPreferencesDataStore.edit { prefs ->
+            prefs[KEY_COMPLETED_GUIDE] = true
+        }
+    }
+
+    suspend fun setAppLanguageTag(tag: String) {
+        val normalized = when (tag) {
+            "ta", "hi" -> tag
+            else -> "en"
+        }
+        context.appPreferencesDataStore.edit { prefs ->
+            prefs[KEY_APP_LANGUAGE_TAG] = normalized
+            prefs[KEY_HAS_CHOSEN_LANGUAGE] = true
+        }
+    }
+
     suspend fun saveEngineState(state: PersistedEngineState?) {
         context.appPreferencesDataStore.edit { prefs ->
             if (state == null) {
@@ -512,6 +551,11 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_PREFER_GPU = booleanPreferencesKey("prefer_gpu")
         private val KEY_GPU_BLOCKED_MSG = stringPreferencesKey("gpu_blocked_msg")
         private val KEY_TURN_CONFIRMATION_MODE = stringPreferencesKey("turn_confirmation_mode")
+        private val KEY_MUTE_NON_CRITICAL_PROBLEM_VOICE = booleanPreferencesKey("mute_non_critical_problem_voice")
+        private val KEY_SEEN_KEEP_RUNNING_GUIDE = booleanPreferencesKey("has_seen_keep_running_guide")
+        private val KEY_COMPLETED_GUIDE = booleanPreferencesKey("has_completed_guide")
+        private val KEY_APP_LANGUAGE_TAG = stringPreferencesKey("app_language_tag")
+        private val KEY_HAS_CHOSEN_LANGUAGE = booleanPreferencesKey("has_chosen_language")
         private val KEY_ENGINE_TYPE = stringPreferencesKey("engine_type")
         private val KEY_ENGINE_POSTURE = stringPreferencesKey("engine_posture")
         private val KEY_ENGINE_LAST_CONFIRMED_AT = longPreferencesKey("engine_last_confirmed_at")

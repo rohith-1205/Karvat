@@ -71,6 +71,7 @@ fun HistoryScreen(
     repository: KarvatRepository,
     patientId: String? = null,
     patientAlias: String? = null,
+    onCreateReport: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val todayStartMs = remember { dayStartMillis(System.currentTimeMillis()) }
@@ -126,6 +127,13 @@ fun HistoryScreen(
                         style = MaterialTheme.typography.displaySmall,
                         color = MaterialTheme.colorScheme.onBackground
                     )
+                    Button(
+                        onClick = onCreateReport,
+                        modifier = Modifier.padding(end = 8.dp).heightIn(min = 48.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = DarkInk)
+                    ) {
+                        Text("Create report", fontWeight = FontWeight.Bold)
+                    }
                     OutlinedButton(
                         onClick = onBack,
                         modifier = Modifier.heightIn(min = 48.dp)

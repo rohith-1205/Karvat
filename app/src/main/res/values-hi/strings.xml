@@ -1,16 +1,196 @@
 <resources>
-    <!-- TODO: verify with a native speaker (all Hindi voice phrases below) -->
+    <string name="app_name">Karvat</string>
+
+    <!-- Common actions -->
+    <string name="action_next">आगे</string>
+    <string name="action_skip">छोड़ें</string>
+    <string name="action_back">वापस</string>
+    <string name="action_cancel">रद्द करें</string>
+    <string name="action_save">सेव करें</string>
+    <string name="action_open">खोलें</string>
+    <string name="action_pause">रोकें</string>
+    <string name="action_resume">जारी रखें</string>
+    <string name="action_yes">हाँ</string>
+    <string name="action_no">नहीं</string>
+    <string name="action_yes_turned">हाँ, करवट दी</string>
+    <string name="action_allow">अनुमति दें</string>
+    <string name="action_not_now">अभी नहीं</string>
+    <string name="action_got_it">समझ गया</string>
+    <string name="action_settings">सेटिंग्स</string>
+    <string name="action_history">इतिहास</string>
+    <string name="action_stats">आंकड़े</string>
+    <string name="action_help">मदद</string>
+    <string name="action_recalibrate">फिर से सेट करें</string>
+    <string name="action_check_view">कैमरा देखें</string>
+    <string name="action_view_fine_continue">कैमरा ठीक है, आगे बढ़ें</string>
+    <string name="action_plug_in">चार्जर लगाएं</string>
+    <string name="action_cool_down">ठंडा करें</string>
+    <string name="action_open_tts_settings">आवाज़ सेटिंग्स खोलें</string>
+    <string name="action_battery_settings">बैटरी सेटिंग्स</string>
+    <string name="action_app_details">ऐप जानकारी</string>
+    <string name="action_how_to_use">Karvat कैसे इस्तेमाल करें</string>
+
+    <!-- Language names -->
+    <string name="lang_choose_title">अपनी भाषा चुनें</string>
+    <string name="lang_choose_subtitle">आप इसे सेटिंग्स में कभी भी बदल सकते हैं।</string>
+    <string name="lang_english">English</string>
+    <string name="lang_tamil">தமிழ்</string>
+    <string name="lang_hindi">हिन्दी</string>
+
+    <!-- First-time guide (4 cards) -->
+    <!-- TODO: native-speaker review -->
+    <string name="guide_card_1">मरीज़ की करवट बदलने का समय होने पर Karvat आपको याद दिलाता है।</string>
+    <string name="guide_card_2">फ़ोन को बिस्तर के पैर की तरफ़ स्टैंड पर रखें और चार्जर लगा रखें।</string>
+    <string name="guide_card_3">एक बार बिस्तर की जगह चुनें और पीठ, बाईं व दाईं करवट रिकॉर्ड करें।</string>
+    <string name="guide_card_4">याद दिलाने पर करवट बदलें और हाँ दबाएं। इस फ़ोन से कुछ भी बाहर नहीं जाता।</string>
+    <string name="guide_start_setup">सेटअप शुरू करें</string>
+    <string name="guide_step_indicator">कदम %1$d / %2$d</string>
+
+    <!-- Consent -->
+    <!-- TODO: native-speaker review (medical/consent wording) -->
+    <string name="consent_badge">शुरू करने से पहले</string>
+    <string name="consent_title">बिस्तर के पास करवट सहायक</string>
+    <string name="consent_does_title">Karvat क्या करता है</string>
+    <string name="consent_does_body">करवट का समय होने पर याद दिलाने के लिए Karvat फ़ोन के कैमरे से स्थिति देखता है और हर करवट की पुष्टि मांगता है।</string>
+    <string name="consent_not_medical_title">यह मेडिकल डिवाइस नहीं है</string>
+    <string name="consent_not_medical_body">Karvat केवल एक रिमाइंडर मददगार है, मेडिकल डिवाइस नहीं। यह किसी बीमारी की जांच नहीं करता और न ही डॉक्टर की सलाह की जगह लेता है।</string>
+    <string name="consent_privacy_title">पूरी गोपनीयता इसी फ़ोन पर</string>
+    <string name="consent_privacy_body">कैमरे का सारा काम इसी फ़ोन पर होता है। कोई फोटो या वीडियो सेव या शेयर नहीं किया जाता।</string>
+    <string name="consent_required_title">मरीज़ की सहमति ज़रूरी है</string>
+    <string name="consent_required_body">लगातार कैमरे से निगरानी के लिए मरीज़ या उनके परिवार के सदस्य की अनुमति ज़रूरी है।</string>
+    <string name="consent_checkbox">मैंने यह मरीज़ या परिवार को समझाकर अनुमति ले ली है और मैं समझता हूँ कि Karvat मेडिकल डिवाइस नहीं है।</string>
+    <string name="consent_agree">मैं सहमत हूँ</string>
+
+    <!-- Help page -->
+    <!-- TODO: native-speaker review -->
+    <string name="help_title">मदद</string>
+    <string name="help_unclear_q">साफ नहीं दिखा क्यों लिखा आता है?</string>
+    <string name="help_unclear_a">कम रोशनी, मोटी चादर या मरीज़ के कैमरे से बाहर होने पर यह दिखता है। इससे करवट की घड़ी रीसेट नहीं होती। थोड़ी रोशनी करें या चादर हल्की करें।</string>
+    <string name="help_remind_q">इसने मुझे याद क्यों दिलाया?</string>
+    <string name="help_remind_a">पिछली बार पुष्टि की गई करवट के बाद तय समय पूरा हो गया है। जब आप करवट बदलकर हाँ दबाते हैं तभी घड़ी फिर से शुरू होती है।</string>
+    <string name="help_moved_q">मैंने फ़ोन हिला दिया</string>
+    <string name="help_moved_a">फ़ोन हिलने या ज़्यादा झुकने पर गलत अलर्ट रोकने के लिए निगरानी रुकती है। फ़ोन को वापस जगह पर रखें और फिर से सेट करें, या कैमरा ठीक हो तो आगे बढ़ें दबाएं।</string>
+    <string name="help_blocked_q">कैमरा ढका होने का अलर्ट</string>
+    <string name="help_blocked_a">लेंस ढका होने, कमरे में ज़्यादा अंधेरा होने या किसी व्यक्ति के बीच में आने पर यह अलर्ट आता है। रास्ता साफ होते ही अलर्ट अपने आप हट जाएगा।</string>
+    <string name="help_battery_heat_q">बैटरी और गर्मी के अलर्ट</string>
+    <string name="help_battery_heat_a">लंबी निगरानी के लिए फ़ोन को चार्जर से जोड़कर रखें। फ़ोन गर्म होने पर धूप से हटाएं और कवर निकालें; Karvat अपने आप धीमा हो जाता है।</string>
+
+    <!-- Postures -->
+    <!-- TODO: native-speaker review -->
+    <string name="posture_supine">पीठ</string>
+    <string name="posture_left">बाईं करवट</string>
+    <string name="posture_right">दाईं करवट</string>
+    <string name="posture_side">करवट</string>
+    <string name="posture_unclear">साफ नहीं</string>
+    <string name="posture_no_person">कोई नहीं दिखा</string>
+
+    <!-- Evidence labels -->
+    <!-- TODO: native-speaker review -->
+    <string name="evidence_verified">पुष्ट</string>
+    <string name="evidence_caregiver_only">केवल देखभालकर्ता</string>
+    <string name="evidence_auto_detected">अपने आप मिला</string>
+    <string name="evidence_detected_unconfirmed">अपुष्ट</string>
+    <string name="evidence_rejected">अस्वीकार</string>
+    <string name="evidence_missed">छूट गया</string>
+
+    <!-- Care states -->
+    <string name="state_setup">सेटअप</string>
+    <string name="state_calibrating">सेट हो रहा है</string>
+    <string name="state_monitoring">निगरानी चालू</string>
+    <string name="state_due">करवट का समय</string>
+    <string name="state_change_detected">करवट मिली</string>
+    <string name="state_view_lost">कैमरा बाधित</string>
+    <string name="state_paused">रुका हुआ</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_monitoring">निगरानी</string>
+    <string name="notif_channel_reminders">करवट रिमाइंडर</string>
+    <string name="notif_channel_problems">समस्याएं</string>
+    <string name="notif_public_reminder">Karvat: रिमाइंडर</string>
+    <string name="notif_public_open">देखने के लिए ऐप खोलें</string>
+    <string name="notif_watching_status">Karvat देख रहा है · %1$s · %2$s</string>
+    <string name="notif_next_turn_hours">अगली करवट %1$dघं %2$dमि में</string>
+    <string name="notif_next_turn_mins">अगली करवट %1$d मिनट में</string>
+    <string name="notif_turn_due_now">अभी करवट बदलें</string>
+    <string name="notif_time_to_turn">मरीज़ की करवट बदलने का समय</string>
+    <string name="notif_urgent_overdue">तुरंत: करवट का समय निकल गया</string>
+    <string name="notif_open_to_record">करवट दर्ज करने के लिए Karvat खोलें।</string>
+    <string name="notif_turn_detected_title">%1$s की ओर करवट मिली</string>
+    <string name="notif_turn_detected_body">क्या आपने मरीज़ की करवट बदली?</string>
+    <string name="notif_allow_title">नोटिफिकेशन की अनुमति दें</string>
+    <string name="notif_allow_body">स्क्रीन लॉक होने पर भी निगरानी और रिमाइंडर चालू रखने के लिए Karvat नोटिफिकेशन का उपयोग करता है।</string>
+    <string name="notif_reboot_stopped">निगरानी बंद हो गई — शुरू करने के लिए टैप करें</string>
+    <string name="notif_reboot_body">फ़ोन रीस्टार्ट हुआ था। फिर से देखने के लिए Karvat खोलें।</string>
+
+    <!-- Problem alerts -->
+    <string name="problem_phone_moved">फ़ोन हिल गया है — कृपया फिर से सेट करें</string>
+    <string name="problem_phone_tilted">फ़ोन टेढ़ा हो गया — कृपया कैमरा जांचें</string>
+    <string name="problem_camera_dark">कैमरा ढका हुआ है या बहुत अंधेरा है</string>
+    <string name="problem_camera_person">कोई मरीज़ और कैमरे के बीच में है</string>
+    <string name="problem_view_clear">कैमरा फिर से साफ है</string>
+    <string name="problem_not_charging">फ़ोन चार्ज नहीं हो रहा है</string>
+    <string name="problem_battery_low">बैटरी कम (%1$d%%) — चार्जर लगाएं</string>
+    <string name="problem_battery_urgent">बैटरी बहुत कम (%1$d%%) — तुरंत चार्ज करें</string>
+    <string name="problem_too_hot">फ़ोन गर्म हो रहा है — धूप से हटाएं / कवर निकालें</string>
+    <string name="problem_thermal_critical">फ़ोन बहुत ज़्यादा गर्म है — तुरंत ठंडा करें</string>
+    <string name="problem_clock_running">घड़ी अभी भी चल रही है</string>
+
+    <!-- Settings additions -->
+    <string name="settings_language_title">भाषा</string>
+    <string name="settings_voice_fallback">%1$s आवाज़ इंस्टॉल नहीं है — अंग्रेज़ी में बोल रहा है</string>
+    <string name="settings_voice_unavailable">इस फ़ोन पर आवाज़ उपलब्ध नहीं है</string>
+    <string name="settings_keep_running_title">Karvat को चालू रखें</string>
+    <string name="settings_keep_running_body">iQOO / vivo फ़ोन में बैकग्राउंड बैटरी और auto-start की अनुमति दें ताकि लॉक स्क्रीन पर भी अलर्ट मिलें।</string>
+    <string name="settings_mute_non_critical_title">गैर-गंभीर समस्या आवाज़ बंद करें</string>
+    <string name="settings_mute_non_critical_body">कैमरा ढका और फ़ोन हिलने के अलर्ट हमेशा सुनाई देंगे।</string>
+
+    <!-- Voice prompts -->
+    <!-- TODO: native-speaker review -->
     <string name="tts_due">%1$s को %2$s करवट बदलने का समय हो गया है।</string>
     <string name="tts_confirm">लगता है %1$s अब %2$s करवट पर हैं। कृपया स्क्रीन पर पुष्टि करें।</string>
     <string name="tts_turn_detected">%1$s करवट की ओर बदलाव मिला है।</string>
     <string name="tts_recorded">करवट दर्ज हो गई। अगली करवट %1$s पर।</string>
     <string name="tts_unclear">साफ दिखाई नहीं दे रहा है। कृपया %1$s की जांच करें।</string>
     <string name="tts_snoozed">रिमाइंडर %1$d मिनट के लिए टाल दिया गया है।</string>
-
-    <!-- TODO: verify with a native speaker -->
+    <plurals name="snooze_minutes">
+        <item quantity="one">%d मिनट</item>
+        <item quantity="other">%d मिनट</item>
+    </plurals>
     <string name="tts_side_left">बाएँ</string>
     <string name="tts_side_right">दाएँ</string>
     <string name="tts_side_back">पीठ</string>
     <string name="tts_side_other">दूसरी</string>
-    <string name="tts_test_sample">करवट ऑफ़लाइन आवाज़ जांच। सभी रिमाइंडर इसी फ़ोन पर रहते हैं।</string>
+    <string name="tts_test_sample">Karvat ऑफ़लाइन आवाज़ जांच। सभी रिमाइंडर इसी फ़ोन पर रहते हैं।</string>
+
+    <!-- Accessibility / bed-corner nudge -->
+    <string name="corner_top_left">ऊपर बाएँ</string>
+    <string name="corner_top_right">ऊपर दाएँ</string>
+    <string name="corner_bottom_right">नीचे दाएँ</string>
+    <string name="corner_bottom_left">नीचे बाएँ</string>
+    <string name="corner_adjust_title">कोना ठीक करें (खींचने की ज़रूरत नहीं)</string>
+    <string name="cd_nudge_up">चुना हुआ कोना ऊपर करें</string>
+    <string name="cd_nudge_down">चुना हुआ कोना नीचे करें</string>
+    <string name="cd_nudge_left">चुना हुआ कोना बाएँ करें</string>
+    <string name="cd_nudge_right">चुना हुआ कोना दाएँ करें</string>
+    <string name="cd_back_button">वापस जाएं</string>
+    <string name="cd_guide_illustration">गाइड चित्र %1$d</string>
+
+    <!-- Reports -->
+    <string name="reports_title">रिपोर्ट</string>
+    <string name="reports_create_heading">देखभाल रिपोर्ट बनाएं</string>
+    <string name="reports_saved_heading">सेव की गई रिपोर्ट</string>
+    <string name="reports_empty_list">अभी कोई रिपोर्ट सेव नहीं है।</string>
+    <string name="report_period_12h">पिछले 12 घं</string>
+    <string name="report_period_24h">24 घं</string>
+    <string name="report_period_7d">7 दिन</string>
+    <string name="report_period_custom">कस्टम</string>
+    <string name="report_hide_patient_name">मरीज़ का नाम छुपाएं</string>
+    <string name="report_create_pdf">PDF बनाएं</string>
+    <string name="report_create_csv">CSV निर्यात</string>
+    <string name="report_creating">रिपोर्ट बन रही है...</string>
+    <string name="report_ready">रिपोर्ट तैयार: %1$s</string>
+    <string name="report_save_to_phone">फ़ोन में सेव करें</string>
+    <string name="report_saved_to_phone">फ़ोन में सफलतापूर्वक सेव हो गई।</string>
+    <string name="report_save_failed">फ़ाइल सेव नहीं हो सकी।</string>
+    <string name="report_share">शेयर करें</string>
 </resources>

@@ -29,7 +29,11 @@ data class PostureEvaluation(
     val distSupineDeg: Float? = null,
     val distLeftDeg: Float? = null,
     val distRightDeg: Float? = null,
-    val movementSuspected: Boolean = false
+    val movementSuspected: Boolean = false,
+    /** Normalized torso center of the picked patient pose, if a patient was found in the bed quad. */
+    val torsoCenter: Point2D? = null,
+    /** True when MediaPipe detected at least one person anywhere in the frame (even outside bed quad). */
+    val anyPersonDetected: Boolean = false
 )
 
 /**
@@ -92,11 +96,18 @@ class PosturePipeline(
                 circularStdDeg = stab.circularStdDeg,
                 bufferSize = stab.bufferSize,
                 consecutiveInvalid = stab.consecutiveInvalid,
-                unclearReason = stab.reason
+                unclearReason = stab.reason,
+                anyPersonDetected = frame.poses.isNotEmpty()
             )
         }
         val picked = frame.poses[pickedIndex]
         val hipMid = PersonPicker.hipMidpoint(picked)
+        val torsoCenter = Point2D(
+            x = (picked[PoseLandmarkIndex.LEFT_SHOULDER].x + picked[PoseLandmarkIndex.RIGHT_SHOULDER].x +
+                picked[PoseLandmarkIndex.LEFT_HIP].x + picked[PoseLandmarkIndex.RIGHT_HIP].x) / 4f,
+            y = (picked[PoseLandmarkIndex.LEFT_SHOULDER].y + picked[PoseLandmarkIndex.RIGHT_SHOULDER].y +
+                picked[PoseLandmarkIndex.LEFT_HIP].y + picked[PoseLandmarkIndex.RIGHT_HIP].y) / 4f
+        )
         val prevHipMid = lastPatientHipMid
         if (prevHipMid != null) {
             val jumpDist = hypot(hipMid.x - prevHipMid.x, hipMid.y - prevHipMid.y)
@@ -139,7 +150,9 @@ class PosturePipeline(
                 bufferSize = stab.bufferSize,
                 consecutiveInvalid = stab.consecutiveInvalid,
                 unclearReason = stab.reason,
-                coreMinVisPres = coreMinVisPres
+                coreMinVisPres = coreMinVisPres,
+                torsoCenter = torsoCenter,
+                anyPersonDetected = frame.poses.isNotEmpty()
             )
         }
 
@@ -164,7 +177,9 @@ class PosturePipeline(
                 bufferSize = stab.bufferSize,
                 consecutiveInvalid = stab.consecutiveInvalid,
                 unclearReason = stab.reason,
-                coreMinVisPres = coreMinVisPres
+                coreMinVisPres = coreMinVisPres,
+                torsoCenter = torsoCenter,
+                anyPersonDetected = frame.poses.isNotEmpty()
             )
         }
 
@@ -228,7 +243,9 @@ class PosturePipeline(
                 distSupineDeg = stabilized.distSupineDeg,
                 distLeftDeg = stabilized.distLeftDeg,
                 distRightDeg = stabilized.distRightDeg,
-                movementSuspected = movementSuspected
+                movementSuspected = movementSuspected,
+                torsoCenter = torsoCenter,
+                anyPersonDetected = frame.poses.isNotEmpty()
             )
         }
 
@@ -246,7 +263,9 @@ class PosturePipeline(
             bufferSize = if (features.hasRoll) 1 else 0,
             consecutiveInvalid = 0,
             unclearReason = if (rawFinalPosture.isValid) null else PostureStabilizer.REASON_COVERED_OR_UNSTEADY,
-            coreMinVisPres = coreMinVisPres
+            coreMinVisPres = coreMinVisPres,
+            torsoCenter = torsoCenter,
+            anyPersonDetected = frame.poses.isNotEmpty()
         )
     }
 

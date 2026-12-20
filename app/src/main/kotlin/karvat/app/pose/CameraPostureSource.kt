@@ -9,6 +9,7 @@ import androidx.lifecycle.LifecycleOwner
 import karvat.app.camera.CameraConfigStore
 import karvat.app.camera.CameraController
 import karvat.app.camera.CameraFailureType
+import karvat.app.camera.LuminanceStats
 import karvat.core.Config
 import karvat.core.care.FailureKind
 import karvat.core.care.FailurePolicy
@@ -115,6 +116,15 @@ class CameraPostureSource(
     val activeBackend: StateFlow<String> = poseEngine.activeBackendFlow
     val lastGpuError: StateFlow<String?> = poseEngine.lastGpuErrorFlow
     val previewFrameSize: StateFlow<Pair<Int, Int>> = cameraController.previewFrameSize
+    val latestLuminance: StateFlow<LuminanceStats?> = cameraController.latestLuminance
+
+    /** Optional hook allowing MonitoringSessionHost to force UNCLEAR when PHONE_MOVED is active. */
+    @Volatile
+    var phoneMovedOverride: Boolean = false
+
+    /** Optional callback invoked with per-frame in-memory luminance stats & pose presence. */
+    @Volatile
+    var onFrameDiagnostics: ((LuminanceStats?, PostureEvaluation, Long) -> Unit)? = null
 
     private val _latestFrame = MutableStateFlow<PoseFrame?>(null)
     val latestFrame: StateFlow<PoseFrame?> = _latestFrame.asStateFlow()
@@ -344,7 +354,19 @@ class CameraPostureSource(
                 unclearReason = evaluation.unclearReason,
                 monotonicTimeMs = frame.timeMs
             )
-            val observation = evaluation.observation.copy(timeMs = clock.now())
+            val rawObservation = evaluation.observation.copy(timeMs = clock.now())
+            onFrameDiagnostics?.invoke(cameraController.latestLuminance.value, evaluation, rawObservation.timeMs)
+            // While PHONE_MOVED is active, emit UNCLEAR so shifted views can never cause false turns.
+            val observation = if (phoneMovedOverride) {
+                rawObservation.copy(
+                    posture = karvat.core.model.Posture.UNCLEAR,
+                    confidence = 0f,
+                    quality = karvat.core.model.Quality.LOW_VISIBILITY,
+                    suggestedSide = null
+                )
+            } else {
+                rawObservation
+            }
             _observations.tryEmit(observation)
         }
 

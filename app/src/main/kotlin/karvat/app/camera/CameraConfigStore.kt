@@ -58,6 +58,22 @@ class CameraConfigStore(private val context: Context) {
         val leftRollRefDeg = if (prefs[KEY_HAS_LEFT_REF] == true) prefs[KEY_LEFT_ROLL_REF_DEG] else null
         val rightRollRefDeg = if (prefs[KEY_HAS_RIGHT_REF] == true) prefs[KEY_RIGHT_ROLL_REF_DEG] else null
 
+        val calibGravity = if (prefs[KEY_HAS_CALIB_GRAVITY] == true) {
+            val gx = prefs[KEY_CALIB_GRAVITY_X]
+            val gy = prefs[KEY_CALIB_GRAVITY_Y]
+            val gz = prefs[KEY_CALIB_GRAVITY_Z]
+            if (gx != null && gy != null && gz != null) Vec3(gx, gy, gz) else null
+        } else {
+            null
+        }
+        val calibTorsoCenter = if (prefs[KEY_HAS_CALIB_TORSO] == true) {
+            val tx = prefs[KEY_CALIB_TORSO_X]
+            val ty = prefs[KEY_CALIB_TORSO_Y]
+            if (tx != null && ty != null) Point2D(tx, ty) else null
+        } else {
+            null
+        }
+
         CameraConfig(
             bedQuad = bedQuad,
             extraRotationDeg = normalizeRotationDegrees(prefs[KEY_EXTRA_ROTATION_DEG] ?: 0),
@@ -65,7 +81,9 @@ class CameraConfigStore(private val context: Context) {
             reportLeftRight = prefs[KEY_REPORT_LEFT_RIGHT] ?: false,
             supineNormalRef = supineNormalRef,
             leftRollRefDeg = leftRollRefDeg,
-            rightRollRefDeg = rightRollRefDeg
+            rightRollRefDeg = rightRollRefDeg,
+            calibGravity = calibGravity,
+            calibTorsoCenter = calibTorsoCenter
         )
     }
 
@@ -115,6 +133,28 @@ class CameraConfigStore(private val context: Context) {
                 prefs[KEY_HAS_RIGHT_REF] = false
                 prefs.remove(KEY_RIGHT_ROLL_REF_DEG)
             }
+            val gravity = config.calibGravity
+            if (gravity != null) {
+                prefs[KEY_HAS_CALIB_GRAVITY] = true
+                prefs[KEY_CALIB_GRAVITY_X] = gravity.x
+                prefs[KEY_CALIB_GRAVITY_Y] = gravity.y
+                prefs[KEY_CALIB_GRAVITY_Z] = gravity.z
+            } else {
+                prefs[KEY_HAS_CALIB_GRAVITY] = false
+                prefs.remove(KEY_CALIB_GRAVITY_X)
+                prefs.remove(KEY_CALIB_GRAVITY_Y)
+                prefs.remove(KEY_CALIB_GRAVITY_Z)
+            }
+            val torso = config.calibTorsoCenter
+            if (torso != null) {
+                prefs[KEY_HAS_CALIB_TORSO] = true
+                prefs[KEY_CALIB_TORSO_X] = torso.x
+                prefs[KEY_CALIB_TORSO_Y] = torso.y
+            } else {
+                prefs[KEY_HAS_CALIB_TORSO] = false
+                prefs.remove(KEY_CALIB_TORSO_X)
+                prefs.remove(KEY_CALIB_TORSO_Y)
+            }
         }
     }
 
@@ -150,6 +190,13 @@ class CameraConfigStore(private val context: Context) {
         private val KEY_LEFT_ROLL_REF_DEG = floatPreferencesKey("left_roll_ref_deg")
         private val KEY_HAS_RIGHT_REF = booleanPreferencesKey("has_right_roll_ref")
         private val KEY_RIGHT_ROLL_REF_DEG = floatPreferencesKey("right_roll_ref_deg")
+        private val KEY_HAS_CALIB_GRAVITY = booleanPreferencesKey("has_calib_gravity")
+        private val KEY_CALIB_GRAVITY_X = floatPreferencesKey("calib_gravity_x")
+        private val KEY_CALIB_GRAVITY_Y = floatPreferencesKey("calib_gravity_y")
+        private val KEY_CALIB_GRAVITY_Z = floatPreferencesKey("calib_gravity_z")
+        private val KEY_HAS_CALIB_TORSO = booleanPreferencesKey("has_calib_torso")
+        private val KEY_CALIB_TORSO_X = floatPreferencesKey("calib_torso_x")
+        private val KEY_CALIB_TORSO_Y = floatPreferencesKey("calib_torso_y")
 
         /**
          * Resolves a saved [BedQuad] from DataStore fields.

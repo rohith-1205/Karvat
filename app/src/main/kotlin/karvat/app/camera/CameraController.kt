@@ -59,6 +59,9 @@ class CameraController(
     private val _previewFrameSize = MutableStateFlow(DEFAULT_PREVIEW_W to DEFAULT_PREVIEW_H)
     val previewFrameSize: StateFlow<Pair<Int, Int>> = _previewFrameSize.asStateFlow()
 
+    private val _latestLuminance = MutableStateFlow<LuminanceStats?>(null)
+    val latestLuminance: StateFlow<LuminanceStats?> = _latestLuminance.asStateFlow()
+
     fun setSampleIntervalMs(intervalMs: Long) {
         throttler.setIntervalMs(intervalMs)
     }
@@ -173,6 +176,8 @@ class CameraController(
                 imageProxy = imageProxy,
                 totalRotationDegrees = imageProxy.imageInfo.rotationDegrees + extraRotationDegrees.get()
             )
+            // Compute brightness/detail in memory only (never stored to disk).
+            _latestLuminance.value = FrameLuminance.compute(uprightBitmap)
             poseEngine.process(uprightBitmap, nowMs)
         } catch (t: Throwable) {
             Log.e(TAG, "Frame analysis failed on analyzer thread", t)
