@@ -67,4 +67,10 @@ object CareConfig {
 
     /** Minimum invalid fraction in UNCLEAR_WINDOW treated as lost visibility. */
     const val UNCLEAR_RATIO = 0.6f
+
+    /** Minimum observation confidence required for Automatic mode to reset the clock (0.85). */
+    const val AUTO_CONFIRM_CONFIDENCE = 0.85f
+
+    /** Stable hold multiplier required before Automatic mode resets the clock (2x hold time). */
+    const val AUTO_CONFIRM_HOLD_MULTIPLIER = 2L
 }

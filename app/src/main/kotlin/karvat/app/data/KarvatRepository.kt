@@ -15,6 +15,11 @@ import kotlinx.coroutines.withContext
  */
 class KarvatRepository(private val db: KarvatDb) {
 
+    @Volatile
+    private var pendingChangeRowId: Long? = null
+    @Volatile
+    private var pendingChangeSessionId: String? = null
+
     fun observeLatestResetTurn(): Flow<CareEventEntity?> =
         db.careEventDao().observeLatestResetTurn().flowOn(Dispatchers.IO)
 
@@ -76,22 +81,49 @@ class KarvatRepository(private val db: KarvatDb) {
     ) = withContext(Dispatchers.IO) {
         when (event) {
             is CareEvent.TurnRecorded -> {
-                val isHumanReset = event.evidence == Evidence.VERIFIED ||
-                    event.evidence == Evidence.CAREGIVER_ONLY
-                db.careEventDao().insert(
-                    CareEventEntity(
-                        sessionId = sessionId,
+                val isCompletedReset = event.evidence == Evidence.VERIFIED ||
+                    event.evidence == Evidence.CAREGIVER_ONLY ||
+                    event.evidence == Evidence.AUTO_DETECTED
+                val updatesPendingRow = pendingChangeSessionId == sessionId &&
+                    pendingChangeRowId != null &&
+                    (event.evidence == Evidence.VERIFIED ||
+                        event.evidence == Evidence.AUTO_DETECTED ||
+                        event.evidence == Evidence.REJECTED ||
+                        event.evidence == Evidence.DETECTED_UNCONFIRMED)
+
+                if (updatesPendingRow) {
+                    val rowId = pendingChangeRowId!!
+                    db.careEventDao().updateTurnOutcome(
+                        id = rowId,
                         type = "TURN_RECORDED",
                         evidence = event.evidence.name,
-                        fromPosture = event.from.name,
                         toPosture = event.to.name,
-                        detectedAt = event.at,
-                        confirmedAt = if (isHumanReset) event.at else null,
-                        dueAt = event.dueAt,
-                        onTime = event.onTime
+                        confirmedAt = if (isCompletedReset) event.at else null,
+                        onTime = event.onTime,
+                        previousDurationMs = event.previousDurationMs
                     )
-                )
-                if (isHumanReset) {
+                    // Keep the row id when AUTO_DETECTED so a later Yes/No updates the same row.
+                    if (event.evidence != Evidence.AUTO_DETECTED) {
+                        pendingChangeRowId = null
+                        pendingChangeSessionId = null
+                    }
+                } else {
+                    db.careEventDao().insert(
+                        CareEventEntity(
+                            sessionId = sessionId,
+                            type = "TURN_RECORDED",
+                            evidence = event.evidence.name,
+                            fromPosture = event.from.name,
+                            toPosture = event.to.name,
+                            detectedAt = event.at,
+                            confirmedAt = if (isCompletedReset) event.at else null,
+                            dueAt = event.dueAt,
+                            onTime = event.onTime,
+                            previousDurationMs = event.previousDurationMs
+                        )
+                    )
+                }
+                if (isCompletedReset) {
                     db.alertDao().acknowledgeOpenForSession(sessionId, event.at)
                 }
             }
@@ -130,19 +162,23 @@ class KarvatRepository(private val db: KarvatDb) {
             }
 
             is CareEvent.ChangeDetected -> {
-                db.careEventDao().insert(
+                val fromName = if (event.from.isValid) event.from.name else currentState.currentPosture.name
+                val insertedId = db.careEventDao().insert(
                     CareEventEntity(
                         sessionId = sessionId,
                         type = "CHANGE_DETECTED",
-                        evidence = null,
-                        fromPosture = currentState.currentPosture.name,
+                        evidence = if (event.autoConfirmed) Evidence.AUTO_DETECTED.name else null,
+                        fromPosture = fromName,
                         toPosture = event.to.name,
                         detectedAt = event.at,
-                        confirmedAt = null,
-                        dueAt = currentState.dueAt,
-                        onTime = null
+                        confirmedAt = if (event.autoConfirmed) event.at else null,
+                        dueAt = if (event.dueAt > 0L) event.dueAt else currentState.dueAt,
+                        onTime = if (event.autoConfirmed) event.onTime else null,
+                        previousDurationMs = event.previousDurationMs
                     )
                 )
+                pendingChangeRowId = insertedId
+                pendingChangeSessionId = sessionId
             }
 
             is CareEvent.ViewLost -> {

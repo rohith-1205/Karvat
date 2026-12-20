@@ -996,6 +996,19 @@ private fun PostureStatusCard(
             }
 
             if (!isViewLost) {
+                val activeSegPosture = careState.activeSegmentPosture
+                if (careState.type != CareStateType.SETUP && activeSegPosture.isValid) {
+                    val segTotalSec = (careState.timeInPositionMs.coerceAtLeast(0L)) / 1_000L
+                    val segMm = segTotalSec / 60L
+                    val segSs = segTotalSec % 60L
+                    val segTimeText = String.format(Locale.US, "%02d:%02d", segMm, segSs)
+                    Text(
+                        text = "Now: ${postureDisplayLabel(activeSegPosture)} · $segTimeText",
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        color = postureColor(activeSegPosture),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
                 val nowLabel = displayPosture?.nowSeeingLabel
                     ?: latestObservation?.let { postureDisplayLabel(it.posture) }
                     ?: "--"
@@ -1514,6 +1527,7 @@ fun lastTurnSummary(
         val label = when (lastTurnFromDb.evidence) {
             Evidence.VERIFIED.name -> "Verified"
             Evidence.CAREGIVER_ONLY.name -> "Caregiver only"
+            Evidence.AUTO_DETECTED.name -> "Detected automatically"
             else -> lastTurnFromDb.evidence ?: "Recorded"
         }
         val at = lastTurnFromDb.confirmedAt ?: lastTurnFromDb.detectedAt
@@ -1524,12 +1538,17 @@ fun lastTurnSummary(
     }
     val lastResetTurn = events
         .filterIsInstance<CareEvent.TurnRecorded>()
-        .lastOrNull { it.evidence == Evidence.VERIFIED || it.evidence == Evidence.CAREGIVER_ONLY }
+        .lastOrNull {
+            it.evidence == Evidence.VERIFIED ||
+                it.evidence == Evidence.CAREGIVER_ONLY ||
+                it.evidence == Evidence.AUTO_DETECTED
+        }
 
     return if (lastResetTurn != null) {
         val label = when (lastResetTurn.evidence) {
             Evidence.VERIFIED -> "Verified"
             Evidence.CAREGIVER_ONLY -> "Caregiver only"
+            Evidence.AUTO_DETECTED -> "Detected automatically"
             else -> lastResetTurn.evidence.name
         }
         "Last turn ${formatClockTime(lastResetTurn.at)} · $label"

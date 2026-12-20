@@ -24,6 +24,22 @@ interface CareEventDao {
     suspend fun insert(event: CareEventEntity): Long
 
     @Query(
+        "UPDATE care_event SET type = :type, evidence = :evidence, toPosture = :toPosture, " +
+            "confirmedAt = :confirmedAt, onTime = :onTime, " +
+            "previousDurationMs = COALESCE(:previousDurationMs, previousDurationMs) " +
+            "WHERE id = :id"
+    )
+    suspend fun updateTurnOutcome(
+        id: Long,
+        type: String,
+        evidence: String,
+        toPosture: String,
+        confirmedAt: Long?,
+        onTime: Boolean,
+        previousDurationMs: Long?
+    )
+
+    @Query(
         "SELECT * FROM care_event " +
             "WHERE detectedAt >= :startMs AND detectedAt < :endMs " +
             "ORDER BY detectedAt DESC, id DESC"
@@ -32,7 +48,7 @@ interface CareEventDao {
 
     @Query(
         "SELECT * FROM care_event " +
-            "WHERE type = 'TURN_RECORDED' AND evidence IN ('VERIFIED', 'CAREGIVER_ONLY') " +
+            "WHERE type = 'TURN_RECORDED' AND evidence IN ('VERIFIED', 'CAREGIVER_ONLY', 'AUTO_DETECTED') " +
             "ORDER BY COALESCE(confirmedAt, detectedAt) DESC, id DESC LIMIT 1"
     )
     fun observeLatestResetTurn(): Flow<CareEventEntity?>

@@ -23,13 +23,15 @@ import kotlinx.coroutines.flow.asStateFlow
 class CareEngine(
     private val clock: Clock,
     private val plan: CarePlan,
-    initialState: CareState? = null
+    initialState: CareState? = null,
+    private val turnConfirmationMode: TurnConfirmationMode = TurnConfirmationMode.ASK_CAREGIVER
 ) {
     constructor(
         clock: Clock,
         plan: CarePlan,
         savedLastConfirmedAt: Long,
-        savedPosture: Posture = Posture.SUPINE
+        savedPosture: Posture = Posture.SUPINE,
+        turnConfirmationMode: TurnConfirmationMode = TurnConfirmationMode.ASK_CAREGIVER
     ) : this(
         clock = clock,
         plan = plan,
@@ -38,8 +40,11 @@ class CareEngine(
             currentPosture = savedPosture,
             lastConfirmedAt = savedLastConfirmedAt,
             dueAt = savedLastConfirmedAt + intervalMsFor(plan),
-            demoMode = plan.demoMode
-        )
+            demoMode = plan.demoMode,
+            activeSegmentPosture = savedPosture,
+            activeSegmentStartedAt = savedLastConfirmedAt
+        ),
+        turnConfirmationMode = turnConfirmationMode
     )
 
     private val debouncer = Debouncer(
@@ -71,12 +76,30 @@ class CareEngine(
 
     private var preChangeStateType: CareStateType = CareStateType.MONITORING
     private var preViewLostStateType: CareStateType = CareStateType.MONITORING
+    private var preChangeSegmentPosture: Posture = initialState?.currentPosture ?: Posture.UNCLEAR
+    private var preChangeSegmentStartedAtMs: Long = initialState?.lastConfirmedAt ?: 0L
+    private var preChangeDurationMs: Long = 0L
+    private var preAutoResetSnapshot: PreAutoResetSnapshot? = null
+    private var autoConfirmedForPendingChange = false
     private var changeDetectedAt: Long? = null
     private var lastAlertAt: Long? = null
     private var missedRecordedForInterval = false
     private var suppressedPosture: Posture? = null
     private var suppressedAtMs: Long = 0L
     private var invalidStreakStartMs: Long? = null
+
+    private data class PreAutoResetSnapshot(
+        val stateType: CareStateType,
+        val currentPosture: Posture,
+        val lastConfirmedAt: Long,
+        val dueAt: Long,
+        val alertLevel: Int,
+        val snoozedUntil: Long?,
+        val lastAlertAt: Long?,
+        val missedRecordedForInterval: Boolean,
+        val segmentPosture: Posture,
+        val segmentStartedAtMs: Long
+    )
 
     /** Starts bedside monitoring from [initialPosture] and sets the first turning deadline. */
     fun start(initialPosture: Posture) {
@@ -99,6 +122,11 @@ class CareEngine(
                 clearSuppression()
                 preChangeStateType = CareStateType.MONITORING
                 preViewLostStateType = CareStateType.MONITORING
+                preAutoResetSnapshot = null
+                autoConfirmedForPendingChange = false
+                preChangeSegmentPosture = initialPosture
+                preChangeSegmentStartedAtMs = now
+                preChangeDurationMs = 0L
                 _state.value = CareState(
                     type = CareStateType.MONITORING,
                     currentPosture = initialPosture,
@@ -109,7 +137,10 @@ class CareEngine(
                     alertLevel = 0,
                     snoozedUntil = null,
                     timeInPositionMs = 0L,
-                    demoMode = plan.demoMode
+                    demoMode = plan.demoMode,
+                    activeSegmentPosture = initialPosture,
+                    activeSegmentStartedAt = now,
+                    isAutoTurnPendingConfirm = false
                 )
             }
         }
@@ -121,8 +152,21 @@ class CareEngine(
         updateInvalidStreakForSuppression(o)
         when (current.type) {
             CareStateType.SETUP,
-            CareStateType.PAUSED,
-            CareStateType.CHANGE_DETECTED -> Unit
+            CareStateType.PAUSED -> Unit
+
+            CareStateType.CHANGE_DETECTED -> {
+                if (turnConfirmationMode == TurnConfirmationMode.AUTOMATIC && !autoConfirmedForPendingChange) {
+                    val stablePosture = debouncer.offer(o)
+                    val detected = current.detectedPosture
+                    if (stablePosture != null &&
+                        detected != null &&
+                        stablePosture == detected &&
+                        canAutoConfirm(o, detected, current.currentPosture)
+                    ) {
+                        applyAutoResetForPendingChange(detected, o.timeMs)
+                    }
+                }
+            }
 
             CareStateType.CALIBRATING -> {
                 val stablePosture = debouncer.offer(o)
@@ -150,7 +194,7 @@ class CareEngine(
                             fromState = if (isDue(o.timeMs)) CareStateType.DUE else CareStateType.MONITORING,
                             detected = stablePosture,
                             suggestedSide = resolvedSuggestedSide(stablePosture, o.suggestedSide),
-                            atMs = o.timeMs
+                            observation = o
                         )
                     }
                 }
@@ -178,7 +222,7 @@ class CareEngine(
                         fromState = current.type,
                         detected = stablePosture,
                         suggestedSide = resolvedSuggestedSide(stablePosture, o.suggestedSide),
-                        atMs = o.timeMs
+                        observation = o
                     )
                 }
             }
@@ -201,7 +245,7 @@ class CareEngine(
                             fromState = baseline,
                             detected = stablePosture,
                             suggestedSide = resolvedSuggestedSide(stablePosture, o.suggestedSide),
-                            atMs = o.timeMs
+                            observation = o
                         )
                     } else {
                         val restoredType = if (isDue(o.timeMs)) CareStateType.DUE else preViewLostStateType
@@ -234,28 +278,51 @@ class CareEngine(
             CareStateType.CHANGE_DETECTED -> {
                 val detectedAt = changeDetectedAt
                 if (detectedAt != null && now - detectedAt >= confirmTimeoutMs()) {
-                    val detected = current.detectedPosture ?: current.currentPosture
-                    emitEvent(
-                        CareEvent.TurnRecorded(
-                            evidence = Evidence.DETECTED_UNCONFIRMED,
-                            from = current.currentPosture,
-                            to = detected,
-                            at = now,
-                            dueAt = current.dueAt,
-                            onTime = false
+                    if (autoConfirmedForPendingChange) {
+                        // Automatic turn stands when unanswered: keep reset clock and AUTO_DETECTED record.
+                        changeDetectedAt = null
+                        preAutoResetSnapshot = null
+                        autoConfirmedForPendingChange = false
+                        debouncer.reset()
+                        _state.value = current.copy(
+                            type = CareStateType.MONITORING,
+                            detectedPosture = null,
+                            suggestedSide = null,
+                            timeInPositionMs = segmentTracker.timeInPosition(now),
+                            activeSegmentPosture = segmentTracker.currentPosture,
+                            activeSegmentStartedAt = segmentTracker.startedAtMs,
+                            isAutoTurnPendingConfirm = false
                         )
-                    )
-                    changeDetectedAt = null
-                    suppressRePrompt(detected, now)
-                    debouncer.reset()
-                    val returnedType = if (isDue(now)) CareStateType.DUE else preChangeStateType
-                    _state.value = current.copy(
-                        type = returnedType,
-                        detectedPosture = null,
-                        suggestedSide = null,
-                        timeInPositionMs = segmentTracker.timeInPosition(now)
-                    )
-                    evaluateAlertsAndMissed(now)
+                        evaluateAlertsAndMissed(now)
+                    } else {
+                        val detected = current.detectedPosture ?: current.currentPosture
+                        emitEvent(
+                            CareEvent.TurnRecorded(
+                                evidence = Evidence.DETECTED_UNCONFIRMED,
+                                from = current.currentPosture,
+                                to = detected,
+                                at = now,
+                                dueAt = current.dueAt,
+                                onTime = false,
+                                previousDurationMs = preChangeDurationMs
+                            )
+                        )
+                        restorePreChangeSegment()
+                        changeDetectedAt = null
+                        suppressRePrompt(detected, now)
+                        debouncer.reset()
+                        val returnedType = if (isDue(now)) CareStateType.DUE else preChangeStateType
+                        _state.value = current.copy(
+                            type = returnedType,
+                            detectedPosture = null,
+                            suggestedSide = null,
+                            timeInPositionMs = segmentTracker.timeInPosition(now),
+                            activeSegmentPosture = segmentTracker.currentPosture,
+                            activeSegmentStartedAt = segmentTracker.startedAtMs,
+                            isAutoTurnPendingConfirm = false
+                        )
+                        evaluateAlertsAndMissed(now)
+                    }
                 } else {
                     evaluateAlertsAndMissed(now)
                 }
@@ -271,19 +338,54 @@ class CareEngine(
                 val targetPosture = side ?: current.detectedPosture ?: return
                 require(targetPosture.isValid) { "Confirmed posture must be valid, got $targetPosture" }
                 val now = clock.now()
-                val onTime = now <= current.dueAt + graceMs()
-                emitEvent(
-                    CareEvent.TurnRecorded(
-                        evidence = Evidence.VERIFIED,
-                        from = current.currentPosture,
-                        to = targetPosture,
-                        at = now,
-                        dueAt = current.dueAt,
-                        onTime = onTime
+                val snapshot = preAutoResetSnapshot
+                if (autoConfirmedForPendingChange && snapshot != null) {
+                    // Upgrade AUTO_DETECTED to VERIFIED without resetting the clock a second time.
+                    val onTime = current.lastConfirmedAt <= snapshot.dueAt + graceMs()
+                    emitEvent(
+                        CareEvent.TurnRecorded(
+                            evidence = Evidence.VERIFIED,
+                            from = snapshot.currentPosture,
+                            to = targetPosture,
+                            at = current.lastConfirmedAt,
+                            dueAt = snapshot.dueAt,
+                            onTime = onTime,
+                            previousDurationMs = preChangeDurationMs
+                        )
                     )
-                )
-                if (shouldResetClock(Evidence.VERIFIED)) {
-                    applyClockReset(targetPosture, now)
+                    changeDetectedAt = null
+                    preAutoResetSnapshot = null
+                    autoConfirmedForPendingChange = false
+                    debouncer.reset()
+                    if (segmentTracker.currentPosture != targetPosture) {
+                        segmentTracker.update(targetPosture, current.lastConfirmedAt)
+                    }
+                    _state.value = current.copy(
+                        type = CareStateType.MONITORING,
+                        currentPosture = targetPosture,
+                        detectedPosture = null,
+                        suggestedSide = null,
+                        timeInPositionMs = segmentTracker.timeInPosition(now),
+                        activeSegmentPosture = segmentTracker.currentPosture,
+                        activeSegmentStartedAt = segmentTracker.startedAtMs,
+                        isAutoTurnPendingConfirm = false
+                    )
+                } else {
+                    val onTime = now <= current.dueAt + graceMs()
+                    emitEvent(
+                        CareEvent.TurnRecorded(
+                            evidence = Evidence.VERIFIED,
+                            from = current.currentPosture,
+                            to = targetPosture,
+                            at = now,
+                            dueAt = current.dueAt,
+                            onTime = onTime,
+                            previousDurationMs = preChangeDurationMs
+                        )
+                    )
+                    if (shouldResetClock(Evidence.VERIFIED)) {
+                        applyClockReset(targetPosture, now)
+                    }
                 }
             }
 
@@ -302,27 +404,73 @@ class CareEngine(
         when (current.type) {
             CareStateType.CHANGE_DETECTED -> {
                 val now = clock.now()
-                val rejectedPosture = current.detectedPosture ?: current.currentPosture
-                emitEvent(
-                    CareEvent.TurnRecorded(
-                        evidence = Evidence.REJECTED,
-                        from = current.currentPosture,
-                        to = rejectedPosture,
-                        at = now,
-                        dueAt = current.dueAt,
-                        onTime = false
+                val snapshot = preAutoResetSnapshot
+                if (autoConfirmedForPendingChange && snapshot != null) {
+                    val rejectedPosture = current.detectedPosture ?: current.currentPosture
+                    emitEvent(
+                        CareEvent.TurnRecorded(
+                            evidence = Evidence.REJECTED,
+                            from = snapshot.currentPosture,
+                            to = rejectedPosture,
+                            at = now,
+                            dueAt = snapshot.dueAt,
+                            onTime = false,
+                            previousDurationMs = preChangeDurationMs
+                        )
                     )
-                )
-                changeDetectedAt = null
-                suppressRePrompt(rejectedPosture, now)
-                debouncer.reset()
-                val returnedType = if (isDue(now)) CareStateType.DUE else preChangeStateType
-                _state.value = current.copy(
-                    type = returnedType,
-                    detectedPosture = null,
-                    suggestedSide = null,
-                    timeInPositionMs = segmentTracker.timeInPosition(now)
-                )
+                    // UNDO automatic reset exactly: restore previous dueAt, alert level, posture & segment.
+                    segmentTracker.update(snapshot.segmentPosture, snapshot.segmentStartedAtMs)
+                    lastAlertAt = snapshot.lastAlertAt
+                    missedRecordedForInterval = snapshot.missedRecordedForInterval
+                    preAutoResetSnapshot = null
+                    autoConfirmedForPendingChange = false
+                    changeDetectedAt = null
+                    suppressRePrompt(rejectedPosture, now)
+                    debouncer.reset()
+                    val returnedType = if (now >= snapshot.dueAt) CareStateType.DUE else snapshot.stateType
+                    _state.value = CareState(
+                        type = returnedType,
+                        currentPosture = snapshot.currentPosture,
+                        detectedPosture = null,
+                        suggestedSide = null,
+                        lastConfirmedAt = snapshot.lastConfirmedAt,
+                        dueAt = snapshot.dueAt,
+                        alertLevel = snapshot.alertLevel,
+                        snoozedUntil = snapshot.snoozedUntil,
+                        timeInPositionMs = segmentTracker.timeInPosition(now),
+                        demoMode = plan.demoMode,
+                        activeSegmentPosture = segmentTracker.currentPosture,
+                        activeSegmentStartedAt = segmentTracker.startedAtMs,
+                        isAutoTurnPendingConfirm = false
+                    )
+                } else {
+                    val rejectedPosture = current.detectedPosture ?: current.currentPosture
+                    emitEvent(
+                        CareEvent.TurnRecorded(
+                            evidence = Evidence.REJECTED,
+                            from = current.currentPosture,
+                            to = rejectedPosture,
+                            at = now,
+                            dueAt = current.dueAt,
+                            onTime = false,
+                            previousDurationMs = preChangeDurationMs
+                        )
+                    )
+                    restorePreChangeSegment()
+                    changeDetectedAt = null
+                    suppressRePrompt(rejectedPosture, now)
+                    debouncer.reset()
+                    val returnedType = if (isDue(now)) CareStateType.DUE else preChangeStateType
+                    _state.value = current.copy(
+                        type = returnedType,
+                        detectedPosture = null,
+                        suggestedSide = null,
+                        timeInPositionMs = segmentTracker.timeInPosition(now),
+                        activeSegmentPosture = segmentTracker.currentPosture,
+                        activeSegmentStartedAt = segmentTracker.startedAtMs,
+                        isAutoTurnPendingConfirm = false
+                    )
+                }
             }
 
             CareStateType.SETUP,
@@ -484,18 +632,168 @@ class CareEngine(
         fromState: CareStateType,
         detected: Posture,
         suggestedSide: Posture?,
-        atMs: Long
+        observation: PostureObservation
     ) {
+        val atMs = observation.timeMs
+        val current = _state.value
+        val previousPosture = current.currentPosture
         preChangeStateType = fromState
+        preChangeSegmentPosture = segmentTracker.currentPosture
+        preChangeSegmentStartedAtMs = segmentTracker.startedAtMs
+        preChangeDurationMs = segmentTracker.timeInPosition(atMs)
+        preAutoResetSnapshot = null
+        autoConfirmedForPendingChange = false
         changeDetectedAt = atMs
-        _state.value = _state.value.copy(
-            type = CareStateType.CHANGE_DETECTED,
-            detectedPosture = detected,
-            suggestedSide = suggestedSide,
-            timeInPositionMs = segmentTracker.timeInPosition(atMs),
-            viewLostReason = null
+
+        // Immediately start a new position segment for the detected posture in both modes.
+        segmentTracker.update(detected, atMs)
+
+        val autoConfirmed = canAutoConfirm(observation, detected, previousPosture)
+        if (autoConfirmed) {
+            preAutoResetSnapshot = PreAutoResetSnapshot(
+                stateType = fromState,
+                currentPosture = previousPosture,
+                lastConfirmedAt = current.lastConfirmedAt,
+                dueAt = current.dueAt,
+                alertLevel = current.alertLevel,
+                snoozedUntil = current.snoozedUntil,
+                lastAlertAt = lastAlertAt,
+                missedRecordedForInterval = missedRecordedForInterval,
+                segmentPosture = preChangeSegmentPosture,
+                segmentStartedAtMs = preChangeSegmentStartedAtMs
+            )
+            autoConfirmedForPendingChange = true
+            val onTime = atMs <= current.dueAt + graceMs()
+            lastAlertAt = null
+            missedRecordedForInterval = false
+            _state.value = CareState(
+                type = CareStateType.CHANGE_DETECTED,
+                currentPosture = detected,
+                detectedPosture = detected,
+                suggestedSide = suggestedSide,
+                lastConfirmedAt = atMs,
+                dueAt = atMs + intervalMs(),
+                alertLevel = 0,
+                snoozedUntil = null,
+                timeInPositionMs = 0L,
+                demoMode = plan.demoMode,
+                viewLostReason = null,
+                activeSegmentPosture = detected,
+                activeSegmentStartedAt = atMs,
+                isAutoTurnPendingConfirm = true
+            )
+            emitEvent(
+                CareEvent.ChangeDetected(
+                    to = detected,
+                    at = atMs,
+                    suggestedSide = suggestedSide,
+                    from = previousPosture,
+                    previousDurationMs = preChangeDurationMs,
+                    autoConfirmed = true,
+                    dueAt = current.dueAt,
+                    onTime = onTime
+                )
+            )
+            emitEvent(
+                CareEvent.TurnRecorded(
+                    evidence = Evidence.AUTO_DETECTED,
+                    from = previousPosture,
+                    to = detected,
+                    at = atMs,
+                    dueAt = current.dueAt,
+                    onTime = onTime,
+                    previousDurationMs = preChangeDurationMs
+                )
+            )
+        } else {
+            _state.value = current.copy(
+                type = CareStateType.CHANGE_DETECTED,
+                detectedPosture = detected,
+                suggestedSide = suggestedSide,
+                timeInPositionMs = 0L,
+                viewLostReason = null,
+                activeSegmentPosture = detected,
+                activeSegmentStartedAt = atMs,
+                isAutoTurnPendingConfirm = false
+            )
+            emitEvent(
+                CareEvent.ChangeDetected(
+                    to = detected,
+                    at = atMs,
+                    suggestedSide = suggestedSide,
+                    from = previousPosture,
+                    previousDurationMs = preChangeDurationMs,
+                    autoConfirmed = false,
+                    dueAt = current.dueAt,
+                    onTime = false
+                )
+            )
+        }
+    }
+
+    private fun canAutoConfirm(
+        observation: PostureObservation,
+        candidate: Posture,
+        lastConfirmedPosture: Posture
+    ): Boolean {
+        if (turnConfirmationMode != TurnConfirmationMode.AUTOMATIC) return false
+        if (!observation.posture.isValid || !candidate.isValid) return false
+        if (candidate == lastConfirmedPosture) return false
+        if (observation.confidence < CareConfig.AUTO_CONFIRM_CONFIDENCE) return false
+        val requiredHoldMs = holdMs() * CareConfig.AUTO_CONFIRM_HOLD_MULTIPLIER
+        return debouncer.candidateDurationMs(observation.timeMs) >= requiredHoldMs
+    }
+
+    private fun applyAutoResetForPendingChange(detected: Posture, atMs: Long) {
+        val current = _state.value
+        val previousPosture = current.currentPosture
+        preAutoResetSnapshot = PreAutoResetSnapshot(
+            stateType = preChangeStateType,
+            currentPosture = previousPosture,
+            lastConfirmedAt = current.lastConfirmedAt,
+            dueAt = current.dueAt,
+            alertLevel = current.alertLevel,
+            snoozedUntil = current.snoozedUntil,
+            lastAlertAt = lastAlertAt,
+            missedRecordedForInterval = missedRecordedForInterval,
+            segmentPosture = preChangeSegmentPosture,
+            segmentStartedAtMs = preChangeSegmentStartedAtMs
         )
-        emitEvent(CareEvent.ChangeDetected(to = detected, at = atMs, suggestedSide = suggestedSide))
+        autoConfirmedForPendingChange = true
+        val onTime = atMs <= current.dueAt + graceMs()
+        lastAlertAt = null
+        missedRecordedForInterval = false
+        _state.value = CareState(
+            type = CareStateType.CHANGE_DETECTED,
+            currentPosture = detected,
+            detectedPosture = detected,
+            suggestedSide = current.suggestedSide,
+            lastConfirmedAt = atMs,
+            dueAt = atMs + intervalMs(),
+            alertLevel = 0,
+            snoozedUntil = null,
+            timeInPositionMs = segmentTracker.timeInPosition(atMs),
+            demoMode = plan.demoMode,
+            viewLostReason = null,
+            activeSegmentPosture = segmentTracker.currentPosture,
+            activeSegmentStartedAt = segmentTracker.startedAtMs,
+            isAutoTurnPendingConfirm = true
+        )
+        emitEvent(
+            CareEvent.TurnRecorded(
+                evidence = Evidence.AUTO_DETECTED,
+                from = previousPosture,
+                to = detected,
+                at = atMs,
+                dueAt = preAutoResetSnapshot!!.dueAt,
+                onTime = onTime,
+                previousDurationMs = preChangeDurationMs
+            )
+        )
+    }
+
+    private fun restorePreChangeSegment() {
+        segmentTracker.update(preChangeSegmentPosture, preChangeSegmentStartedAtMs)
     }
 
     private fun resolvedSuggestedSide(detected: Posture, obsSuggested: Posture?): Posture? = when (detected) {
@@ -543,7 +841,11 @@ class CareEngine(
 
     private fun evaluateAlertsAndMissed(now: Long) {
         val current = _state.value
-        var updated = current.copy(timeInPositionMs = segmentTracker.timeInPosition(now))
+        var updated = current.copy(
+            timeInPositionMs = segmentTracker.timeInPosition(now),
+            activeSegmentPosture = segmentTracker.currentPosture,
+            activeSegmentStartedAt = segmentTracker.startedAtMs
+        )
 
         if (!isDue(now)) {
             _state.value = updated
@@ -610,13 +912,17 @@ class CareEngine(
      * explicit human action (VERIFIED confirmation or CAREGIVER_ONLY manual turn) may reset it.
      */
     private fun shouldResetClock(evidence: Evidence): Boolean =
-        evidence == Evidence.VERIFIED || evidence == Evidence.CAREGIVER_ONLY
+        evidence == Evidence.VERIFIED ||
+            evidence == Evidence.CAREGIVER_ONLY ||
+            (evidence == Evidence.AUTO_DETECTED && turnConfirmationMode == TurnConfirmationMode.AUTOMATIC)
 
     private fun applyClockReset(newPosture: Posture, atMs: Long) {
         debouncer.reset()
         unclearTracker.reset()
         clearSuppression()
         segmentTracker.update(newPosture, atMs)
+        preAutoResetSnapshot = null
+        autoConfirmedForPendingChange = false
         changeDetectedAt = null
         lastAlertAt = null
         missedRecordedForInterval = false
@@ -632,7 +938,10 @@ class CareEngine(
             alertLevel = 0,
             snoozedUntil = null,
             timeInPositionMs = 0L,
-            demoMode = plan.demoMode
+            demoMode = plan.demoMode,
+            activeSegmentPosture = newPosture,
+            activeSegmentStartedAt = atMs,
+            isAutoTurnPendingConfirm = false
         )
     }
 

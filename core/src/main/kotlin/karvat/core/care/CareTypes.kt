@@ -17,9 +17,16 @@ enum class CareStateType {
 enum class Evidence {
     VERIFIED,
     CAREGIVER_ONLY,
+    AUTO_DETECTED,
     DETECTED_UNCONFIRMED,
     REJECTED,
     MISSED
+}
+
+/** Whether a detected turn asks the caregiver before resetting the clock or resets automatically. */
+enum class TurnConfirmationMode {
+    ASK_CAREGIVER,
+    AUTOMATIC
 }
 
 /** Immutable snapshot of the care engine exposed over StateFlow. */
@@ -34,7 +41,10 @@ data class CareState(
     val snoozedUntil: Long? = null,
     val timeInPositionMs: Long = 0L,
     val demoMode: Boolean = false,
-    val viewLostReason: String? = null
+    val viewLostReason: String? = null,
+    val activeSegmentPosture: Posture = currentPosture,
+    val activeSegmentStartedAt: Long = lastConfirmedAt,
+    val isAutoTurnPendingConfirm: Boolean = false
 )
 
 /** Discrete audit and notification events emitted by the care engine. */
@@ -45,13 +55,19 @@ sealed class CareEvent {
         val to: Posture,
         val at: Long,
         val dueAt: Long,
-        val onTime: Boolean
+        val onTime: Boolean,
+        val previousDurationMs: Long? = null
     ) : CareEvent()
 
     data class ChangeDetected(
         val to: Posture,
         val at: Long,
-        val suggestedSide: Posture? = null
+        val suggestedSide: Posture? = null,
+        val from: Posture = Posture.UNCLEAR,
+        val previousDurationMs: Long = 0L,
+        val autoConfirmed: Boolean = false,
+        val dueAt: Long = 0L,
+        val onTime: Boolean = false
     ) : CareEvent()
 
     data class AlertFired(

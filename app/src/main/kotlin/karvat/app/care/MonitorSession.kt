@@ -5,6 +5,7 @@ import karvat.core.care.CareEngine
 import karvat.core.care.CareEvent
 import karvat.core.care.CareState
 import karvat.core.care.CareStateType
+import karvat.core.care.TurnConfirmationMode
 import karvat.core.model.CarePlan
 import karvat.core.model.Posture
 import karvat.core.model.PostureObservation
@@ -38,9 +39,15 @@ class MonitorSession(
     private val observationDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val tickIntervalMs: Long = DEFAULT_TICK_MS,
     private val autoTick: Boolean = true,
-    initialState: CareState? = null
+    initialState: CareState? = null,
+    turnConfirmationMode: TurnConfirmationMode = TurnConfirmationMode.ASK_CAREGIVER
 ) {
-    private val engine = CareEngine(clock = clock, plan = plan, initialState = initialState)
+    private val engine = CareEngine(
+        clock = clock,
+        plan = plan,
+        initialState = initialState,
+        turnConfirmationMode = turnConfirmationMode
+    )
     private val engineLock = Any()
 
     val state: StateFlow<CareState> = engine.state

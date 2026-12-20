@@ -317,6 +317,14 @@ private fun SummaryCard(
                     modifier = Modifier.weight(1f)
                 )
             }
+            if (summary.automaticTurns > 0) {
+                Text(
+                    text = "Automatic turns: ${summary.automaticTurns}",
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    color = PostureSky,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 }
@@ -351,13 +359,21 @@ private fun MetricBox(
 
 @Composable
 private fun TurnTimelineCard(item: HistoryTimelineItem.TurnRow) {
-    val (badgeColor, badgeText) = evidenceStyle(item.evidence)
+    val (badgeColor, badgeText) = if (item.isPendingChange) {
+        AmberAccent to "Pending"
+    } else {
+        evidenceStyle(item.evidence)
+    }
     val fromLabel = postureLabelFromName(item.fromPosture)
     val toLabel = postureLabelFromName(item.toPosture)
-    val transitionText = if (item.evidence == Evidence.MISSED) {
-        "Remained $fromLabel"
-    } else {
-        "$fromLabel -> $toLabel"
+    val durationSuffix = item.previousDurationMs
+        ?.takeIf { it > 0L }
+        ?.let { " · was on $fromLabel for ${formatShortDuration(it)}" }
+        .orEmpty()
+    val transitionText = when {
+        item.evidence == Evidence.MISSED && !item.isPendingChange -> "Remained $fromLabel"
+        item.isPendingChange -> "Turn detected ${formatClockTime(item.timestampMs)} · $fromLabel -> $toLabel$durationSuffix"
+        else -> "$fromLabel -> $toLabel$durationSuffix"
     }
 
     Surface(
@@ -503,9 +519,21 @@ private fun EmptyHistoryCard() {
 private fun evidenceStyle(evidence: Evidence): Pair<Color, String> = when (evidence) {
     Evidence.VERIFIED -> Mint to "Camera + caregiver"
     Evidence.CAREGIVER_ONLY -> PostureSky to "Caregiver"
+    Evidence.AUTO_DETECTED -> PostureSky to "Detected automatically"
     Evidence.DETECTED_UNCONFIRMED -> AmberAccent to "Seen, not confirmed"
     Evidence.REJECTED -> PostureGrey to "Rejected"
     Evidence.MISSED -> CoralAlert to "Missed"
+}
+
+private fun formatShortDuration(durationMs: Long): String {
+    val totalMinutes = (durationMs.coerceAtLeast(0L)) / 60_000L
+    val hours = totalMinutes / 60L
+    val minutes = totalMinutes % 60L
+    return when {
+        hours > 0L -> "${hours}h ${minutes}m"
+        minutes > 0L -> "${minutes}m"
+        else -> "${(durationMs.coerceAtLeast(0L)) / 1_000L}s"
+    }
 }
 
 private fun postureLabelFromName(name: String?): String {

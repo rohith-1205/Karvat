@@ -246,6 +246,10 @@ private fun MainMonitorFlow(
             preferGpu = preferGpu,
             gpuError = lastGpuError ?: gpuBlockedMessage,
             gpuBlocked = gpuBlockedMessage != null,
+            turnConfirmationMode = prefs.turnConfirmationMode,
+            onSelectTurnConfirmationMode = { mode ->
+                scope.launch { preferencesStore.setTurnConfirmationMode(mode) }
+            },
             onSelectSource = { mode ->
                 val safeMode = InputSourcePolicy.effectiveSourceMode(mode, BuildConfig.DEBUG)
                 scope.launch { preferencesStore.setSourceMode(safeMode) }

@@ -8,7 +8,8 @@ data class HistorySummary(
     val turnsOnTime: Int,
     val adherencePercent: Int?,
     val longestPositionMs: Long,
-    val unclearPeriods: Int
+    val unclearPeriods: Int,
+    val automaticTurns: Int = 0
 )
 
 /** Unified timeline item rendered newest-first on the History screen. */
@@ -21,7 +22,9 @@ sealed class HistoryTimelineItem {
         val evidence: Evidence,
         val fromPosture: String?,
         val toPosture: String?,
-        val onTime: Boolean
+        val onTime: Boolean,
+        val previousDurationMs: Long? = null,
+        val isPendingChange: Boolean = false
     ) : HistoryTimelineItem()
 
     data class AlertRow(
@@ -46,15 +49,22 @@ fun computeHistorySummary(
 ): HistorySummary {
     val turnEvents = events.filter { it.type == TYPE_TURN_RECORDED }
     val completedTurns = turnEvents
-        .filter { it.evidence == Evidence.VERIFIED.name || it.evidence == Evidence.CAREGIVER_ONLY.name }
+        .filter {
+            it.evidence == Evidence.VERIFIED.name ||
+                it.evidence == Evidence.CAREGIVER_ONLY.name ||
+                it.evidence == Evidence.AUTO_DETECTED.name
+        }
         .sortedBy { it.confirmedAt ?: it.detectedAt }
+    val automaticTurns = turnEvents.count { it.evidence == Evidence.AUTO_DETECTED.name }
 
     // Deduplicate scheduled windows by dueAt so a late turn following MISSED counts as 1 due slot.
     val dueSlots = mutableMapOf<Long, Boolean>()
     turnEvents.forEach { event ->
         val slotKey = event.dueAt ?: event.detectedAt
         when (event.evidence) {
-            Evidence.VERIFIED.name, Evidence.CAREGIVER_ONLY.name -> {
+            Evidence.VERIFIED.name,
+            Evidence.CAREGIVER_ONLY.name,
+            Evidence.AUTO_DETECTED.name -> {
                 val previous = dueSlots[slotKey] ?: false
                 dueSlots[slotKey] = previous || (event.onTime == true)
             }
@@ -92,26 +102,48 @@ fun computeHistorySummary(
         turnsOnTime = turnsOnTime,
         adherencePercent = adherencePercent,
         longestPositionMs = longestMs,
-        unclearPeriods = unclearPeriods
+        unclearPeriods = unclearPeriods,
+        automaticTurns = automaticTurns
     )
 }
 
-/** Merges turn records and alerts into a newest-first timeline. */
+/** Merges turn records, pending turn detections, and alerts into a newest-first timeline. */
 fun buildHistoryTimeline(
     events: List<CareEventEntity>,
     alerts: List<AlertEntity>
 ): List<HistoryTimelineItem> {
     val turnItems = events.mapNotNull { entity ->
-        if (entity.type != TYPE_TURN_RECORDED) return@mapNotNull null
-        val evidence = Evidence.entries.firstOrNull { it.name == entity.evidence } ?: return@mapNotNull null
-        HistoryTimelineItem.TurnRow(
-            id = entity.id,
-            timestampMs = entity.confirmedAt ?: entity.detectedAt,
-            evidence = evidence,
-            fromPosture = entity.fromPosture,
-            toPosture = entity.toPosture,
-            onTime = entity.onTime == true
-        )
+        when (entity.type) {
+            TYPE_TURN_RECORDED -> {
+                val evidence = Evidence.entries.firstOrNull { it.name == entity.evidence }
+                    ?: return@mapNotNull null
+                HistoryTimelineItem.TurnRow(
+                    id = entity.id,
+                    timestampMs = entity.confirmedAt ?: entity.detectedAt,
+                    evidence = evidence,
+                    fromPosture = entity.fromPosture,
+                    toPosture = entity.toPosture,
+                    onTime = entity.onTime == true,
+                    previousDurationMs = entity.previousDurationMs,
+                    isPendingChange = false
+                )
+            }
+            TYPE_CHANGE_DETECTED -> {
+                val evidence = Evidence.entries.firstOrNull { it.name == entity.evidence }
+                    ?: Evidence.DETECTED_UNCONFIRMED
+                HistoryTimelineItem.TurnRow(
+                    id = entity.id,
+                    timestampMs = entity.detectedAt,
+                    evidence = evidence,
+                    fromPosture = entity.fromPosture,
+                    toPosture = entity.toPosture,
+                    onTime = entity.onTime == true,
+                    previousDurationMs = entity.previousDurationMs,
+                    isPendingChange = entity.evidence == null
+                )
+            }
+            else -> null
+        }
     }
 
     val alertItems = alerts.map { alert ->
@@ -139,6 +171,7 @@ fun buildHistoryTimeline(
 }
 
 private const val TYPE_TURN_RECORDED = "TURN_RECORDED"
+private const val TYPE_CHANGE_DETECTED = "CHANGE_DETECTED"
 private const val TYPE_VIEW_LOST = "VIEW_LOST"
 private const val TYPE_PAUSED = "PAUSED"
 private const val MAX_ACTIVE_DAY_SPAN_MS = 24 * 60 * 60 * 1000L

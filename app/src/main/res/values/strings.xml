@@ -3,6 +3,7 @@
 
     <string name="tts_due">It\'s time to turn %1$s to the %2$s side.</string>
     <string name="tts_confirm">I think %1$s is now on the %2$s side. Please confirm on the screen.</string>
+    <string name="tts_turn_detected">Turn detected to the %1$s side.</string>
     <string name="tts_recorded">Turn recorded. Next turn at %1$s.</string>
     <string name="tts_unclear">I can\'t see clearly. Please check on %1$s.</string>
     <string name="tts_snoozed">Reminder snoozed for %1$d minutes.</string>

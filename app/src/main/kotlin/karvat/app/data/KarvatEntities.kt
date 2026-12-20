@@ -24,7 +24,8 @@ data class CareEventEntity(
     val detectedAt: Long,
     val confirmedAt: Long?,
     val dueAt: Long?,
-    val onTime: Boolean?
+    val onTime: Boolean?,
+    val previousDurationMs: Long? = null
 )
 
 @Entity(tableName = "alert")

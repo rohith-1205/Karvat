@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import karvat.app.platform.VoiceLanguage
 import karvat.app.pose.PostureModelChoice
 import karvat.core.care.CareStateType
+import karvat.core.care.TurnConfirmationMode
 import karvat.core.model.CarePlan
 import karvat.core.model.Posture
 import kotlinx.coroutines.flow.Flow
@@ -39,6 +40,7 @@ data class AppPreferences(
     val forceLrInDebug: Boolean = false,
     val preferGpu: Boolean = false,
     val gpuBlockedMessage: String? = null,
+    val turnConfirmationMode: TurnConfirmationMode = TurnConfirmationMode.ASK_CAREGIVER,
     val persistedEngineState: PersistedEngineState? = null
 ) {
     val hasConsent: Boolean
@@ -80,6 +82,9 @@ class AppPreferencesStore(private val context: Context) {
         val forceLrDebug = prefs[KEY_FORCE_LR_DEBUG] ?: false
         val preferGpu = prefs[KEY_PREFER_GPU] ?: false
         val gpuBlockedMessage = prefs[KEY_GPU_BLOCKED_MSG]
+        val turnConfirmationMode = TurnConfirmationMode.entries.firstOrNull {
+            it.name == prefs[KEY_TURN_CONFIRMATION_MODE]
+        } ?: TurnConfirmationMode.ASK_CAREGIVER
 
         val persistedState = decodePersistedEngineState(prefs)
 
@@ -94,6 +99,7 @@ class AppPreferencesStore(private val context: Context) {
             forceLrInDebug = forceLrDebug,
             preferGpu = preferGpu && gpuBlockedMessage == null,
             gpuBlockedMessage = gpuBlockedMessage,
+            turnConfirmationMode = turnConfirmationMode,
             persistedEngineState = persistedState
         )
     }
@@ -165,6 +171,12 @@ class AppPreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun setTurnConfirmationMode(mode: TurnConfirmationMode) {
+        context.appPreferencesDataStore.edit { prefs ->
+            prefs[KEY_TURN_CONFIRMATION_MODE] = mode.name
+        }
+    }
+
     suspend fun saveEngineState(state: PersistedEngineState?) {
         context.appPreferencesDataStore.edit { prefs ->
             if (state == null) {
@@ -232,6 +244,7 @@ class AppPreferencesStore(private val context: Context) {
         private val KEY_FORCE_LR_DEBUG = booleanPreferencesKey("force_lr_debug")
         private val KEY_PREFER_GPU = booleanPreferencesKey("prefer_gpu")
         private val KEY_GPU_BLOCKED_MSG = stringPreferencesKey("gpu_blocked_msg")
+        private val KEY_TURN_CONFIRMATION_MODE = stringPreferencesKey("turn_confirmation_mode")
         private val KEY_ENGINE_TYPE = stringPreferencesKey("engine_type")
         private val KEY_ENGINE_POSTURE = stringPreferencesKey("engine_posture")
         private val KEY_ENGINE_LAST_CONFIRMED_AT = longPreferencesKey("engine_last_confirmed_at")

@@ -2,6 +2,7 @@
     <!-- TODO: verify with a native speaker (all Tamil voice phrases below) -->
     <string name="tts_due">%1$s ஐ %2$s பக்கமாக திருப்ப வேண்டிய நேரம் ஆகிவிட்டது.</string>
     <string name="tts_confirm">%1$s இப்போது %2$s பக்கத்தில் இருப்பதாகத் தெரிகிறது. திரையில் உறுதிப்படுத்தவும்.</string>
+    <string name="tts_turn_detected">%1$s பக்கத்திற்கு திருப்பம் கண்டறியப்பட்டது.</string>
     <string name="tts_recorded">திருப்பம் பதிவு செய்யப்பட்டது. அடுத்த திருப்பம் %1$s மணிக்கு.</string>
     <string name="tts_unclear">தெளிவாகத் தெரியவில்லை. %1$s ஐ சரிபார்க்கவும்.</string>
     <string name="tts_snoozed">நினைவூட்டல் %1$d நிமிடங்களுக்கு ஒத்திவைக்கப்பட்டது.</string>

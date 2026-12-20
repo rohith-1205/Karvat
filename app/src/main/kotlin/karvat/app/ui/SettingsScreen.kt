@@ -47,6 +47,7 @@ import karvat.app.ui.theme.CoralAlert
 import karvat.app.ui.theme.DarkInk
 import karvat.app.ui.theme.FakeBannerRed
 import karvat.app.ui.theme.Mint
+import karvat.core.care.TurnConfirmationMode
 import karvat.core.model.CarePlan
 
 /** Bedside settings screen: input source, offline voice, model policy card, stats, and setup links. */
@@ -65,6 +66,8 @@ fun SettingsScreen(
     preferGpu: Boolean = false,
     gpuError: String? = null,
     gpuBlocked: Boolean = false,
+    turnConfirmationMode: TurnConfirmationMode = TurnConfirmationMode.ASK_CAREGIVER,
+    onSelectTurnConfirmationMode: (TurnConfirmationMode) -> Unit = {},
     onSelectSource: (InputSourceMode) -> Unit,
     onSelectVoiceLanguage: (VoiceLanguage) -> Unit,
     onTestVoice: () -> Unit,
@@ -160,6 +163,84 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Turn confirmation",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Mint,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { onSelectTurnConfirmationMode(TurnConfirmationMode.ASK_CAREGIVER) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 52.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (turnConfirmationMode == TurnConfirmationMode.ASK_CAREGIVER) {
+                                    Mint
+                                } else {
+                                    MaterialTheme.colorScheme.background
+                                },
+                                contentColor = if (turnConfirmationMode == TurnConfirmationMode.ASK_CAREGIVER) {
+                                    DarkInk
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                        ) {
+                            Text("Ask caregiver", fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        Button(
+                            onClick = { onSelectTurnConfirmationMode(TurnConfirmationMode.AUTOMATIC) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 52.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (turnConfirmationMode == TurnConfirmationMode.AUTOMATIC) {
+                                    AmberAccent
+                                } else {
+                                    MaterialTheme.colorScheme.background
+                                },
+                                contentColor = if (turnConfirmationMode == TurnConfirmationMode.AUTOMATIC) {
+                                    DarkInk
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                        ) {
+                            Text("Automatic", fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                    Text(
+                        text = "Automatic mode can miss a reminder if a turn is detected wrongly.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (turnConfirmationMode == TurnConfirmationMode.AUTOMATIC) {
+                            AmberAccent
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        fontWeight = if (turnConfirmationMode == TurnConfirmationMode.AUTOMATIC) {
+                            FontWeight.SemiBold
+                        } else {
+                            FontWeight.Normal
+                        }
+                    )
                 }
             }
 

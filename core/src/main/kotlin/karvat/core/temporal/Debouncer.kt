@@ -51,6 +51,12 @@ class Debouncer(
         return if (o.timeMs - since >= holdMs) nextCandidate else null
     }
 
+    /** Elapsed milliseconds the current quorum candidate has held uninterrupted as of [nowMs]. */
+    fun candidateDurationMs(nowMs: Long): Long {
+        val since = candidateSinceMs ?: return 0L
+        return (nowMs - since).coerceAtLeast(0L)
+    }
+
     /** Clears accumulated votes and hold timing. */
     fun reset() {
         validWindow.clear()

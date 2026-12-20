@@ -152,7 +152,7 @@ class Speaker(context: Context) {
 
             is CareEvent.ChangeDetected -> {
                 val sideText = sideWord(resContext, event.to)
-                val text = resContext.getString(R.string.tts_confirm, patientAlias, sideText)
+                val text = resContext.getString(R.string.tts_turn_detected, sideText)
                 speak(text = text, voice = voice, useAlarmStream = false)
             }
 

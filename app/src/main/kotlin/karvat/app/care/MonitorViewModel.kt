@@ -38,6 +38,7 @@ import karvat.core.Config
 import karvat.core.care.CareEvent
 import karvat.core.care.CareState
 import karvat.core.care.CareStateType
+import karvat.core.care.TurnConfirmationMode
 import karvat.core.care.FailureKind
 import karvat.core.care.ThermalActionKind
 import karvat.core.care.ThermalGovernor
@@ -113,6 +114,7 @@ class MonitorViewModel(
 
     private var currentPlan: CarePlan? = null
     private var currentSourceMode: InputSourceMode? = null
+    private var currentTurnConfirmationMode: TurnConfirmationMode? = null
     private var hasRestoredInitialState = false
     private var lastSavedPersistedState: PersistedEngineState? = null
     private var backgroundedSource = false
@@ -259,6 +261,7 @@ class MonitorViewModel(
                     syncSession(
                         newPlan = loadedPlan,
                         newSourceMode = safeSourceMode,
+                        newTurnConfirmationMode = prefs.turnConfirmationMode,
                         persistedOnDisk = prefs.persistedEngineState
                     )
                 } else {
@@ -521,6 +524,7 @@ class MonitorViewModel(
     private fun syncSession(
         newPlan: CarePlan,
         newSourceMode: InputSourceMode,
+        newTurnConfirmationMode: TurnConfirmationMode,
         persistedOnDisk: PersistedEngineState?
     ) {
         val sampleMs = if (newPlan.demoMode) Config.SAMPLE_MS_DEMO else Config.SAMPLE_MS_CARE
@@ -529,7 +533,8 @@ class MonitorViewModel(
 
         val planChanged = currentPlan != newPlan
         val sourceChanged = currentSourceMode != newSourceMode
-        if (!planChanged && !sourceChanged && activeSession != null) {
+        val modeChanged = currentTurnConfirmationMode != newTurnConfirmationMode
+        if (!planChanged && !sourceChanged && !modeChanged && activeSession != null) {
             return
         }
 
@@ -537,7 +542,7 @@ class MonitorViewModel(
             !hasRestoredInitialState && persistedOnDisk != null -> {
                 persistedOnDisk.toRestoredCareState(newPlan)
             }
-            !planChanged && sourceChanged -> {
+            !planChanged && (sourceChanged || modeChanged) -> {
                 activeSession?.state?.value?.takeIf { it.type != CareStateType.SETUP }
             }
             else -> null
@@ -548,6 +553,7 @@ class MonitorViewModel(
 
         currentPlan = newPlan
         currentSourceMode = newSourceMode
+        currentTurnConfirmationMode = newTurnConfirmationMode
         perfMonitor.resetSession()
         synchronized(recentPosturesLock) {
             recentPostures.clear()
@@ -599,7 +605,8 @@ class MonitorViewModel(
             plan = newPlan,
             source = source,
             scope = viewModelScope,
-            initialState = initialState
+            initialState = initialState,
+            turnConfirmationMode = newTurnConfirmationMode
         )
         activeSession = session
 
