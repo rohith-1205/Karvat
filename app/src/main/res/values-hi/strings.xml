@@ -174,4 +174,23 @@
     <string name="cd_nudge_right">चुना हुआ कोना दाएँ करें</string>
     <string name="cd_back_button">वापस जाएं</string>
     <string name="cd_guide_illustration">गाइड चित्र %1$d</string>
+
+    <!-- Reports -->
+    <string name="reports_title">रिपोर्ट</string>
+    <string name="reports_create_heading">देखभाल रिपोर्ट बनाएं</string>
+    <string name="reports_saved_heading">सेव की गई रिपोर्ट</string>
+    <string name="reports_empty_list">अभी कोई रिपोर्ट सेव नहीं है।</string>
+    <string name="report_period_12h">पिछले 12 घं</string>
+    <string name="report_period_24h">24 घं</string>
+    <string name="report_period_7d">7 दिन</string>
+    <string name="report_period_custom">कस्टम</string>
+    <string name="report_hide_patient_name">मरीज़ का नाम छुपाएं</string>
+    <string name="report_create_pdf">PDF बनाएं</string>
+    <string name="report_create_csv">CSV निर्यात</string>
+    <string name="report_creating">रिपोर्ट बन रही है...</string>
+    <string name="report_ready">रिपोर्ट तैयार: %1$s</string>
+    <string name="report_save_to_phone">फ़ोन में सेव करें</string>
+    <string name="report_saved_to_phone">फ़ोन में सफलतापूर्वक सेव हो गई।</string>
+    <string name="report_save_failed">फ़ाइल सेव नहीं हो सकी।</string>
+    <string name="report_share">शेयर करें</string>
 </resources>

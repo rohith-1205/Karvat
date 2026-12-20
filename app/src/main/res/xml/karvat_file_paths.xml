@@ -12,4 +12,10 @@
     <files-path
         name="trials_internal"
         path="trials/" />
+    <external-files-path
+        name="reports_external"
+        path="reports/" />
+    <files-path
+        name="reports_internal"
+        path="reports/" />
 </paths>

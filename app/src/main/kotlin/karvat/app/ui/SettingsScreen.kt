@@ -89,6 +89,7 @@ fun SettingsScreen(
     onSelectAppLanguage: (String) -> Unit = {},
     onOpenGuide: () -> Unit = {},
     onOpenHelp: () -> Unit = {},
+    onOpenReports: () -> Unit = {},
     profiles: List<PatientProfile> = emptyList(),
     activePatientId: String? = null,
     onSwitchPatient: () -> Unit = {},
@@ -192,6 +193,12 @@ fun SettingsScreen(
                         ) {
                             Text(stringResource(R.string.action_help), maxLines = 1)
                         }
+                    }
+                    OutlinedButton(
+                        onClick = onOpenReports,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Text(stringResource(R.string.reports_title), fontWeight = FontWeight.Bold)
                     }
                 }
             }

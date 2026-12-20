@@ -174,4 +174,23 @@
     <string name="cd_nudge_right">தேர்ந்தெடுத்த மூலையை வலப்பக்கம் நகர்த்து</string>
     <string name="cd_back_button">பின்செல்</string>
     <string name="cd_guide_illustration">வழிகாட்டி படம் %1$d</string>
+
+    <!-- Reports -->
+    <string name="reports_title">அறிக்கைகள்</string>
+    <string name="reports_create_heading">பராமரிப்பு அறிக்கை உருவாக்கு</string>
+    <string name="reports_saved_heading">சேமித்த அறிக்கைகள்</string>
+    <string name="reports_empty_list">சேமித்த அறிக்கைகள் இல்லை.</string>
+    <string name="report_period_12h">கடந்த 12 ம</string>
+    <string name="report_period_24h">24 ம</string>
+    <string name="report_period_7d">7 நாட்கள்</string>
+    <string name="report_period_custom">விருப்பம்</string>
+    <string name="report_hide_patient_name">நோயாளி பெயரை மறை</string>
+    <string name="report_create_pdf">PDF உருவாக்கு</string>
+    <string name="report_create_csv">CSV ஏற்றுமதி</string>
+    <string name="report_creating">அறிக்கை உருவாக்குகிறது...</string>
+    <string name="report_ready">அறிக்கை தயார்: %1$s</string>
+    <string name="report_save_to_phone">ஃபோனில் சேமி</string>
+    <string name="report_saved_to_phone">ஃபோனில் வெற்றிகரமாக சேமிக்கப்பட்டது.</string>
+    <string name="report_save_failed">கோப்பை சேமிக்க முடியவில்லை.</string>
+    <string name="report_share">பகிர்</string>
 </resources>

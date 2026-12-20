@@ -168,4 +168,23 @@
     <string name="cd_nudge_right">Move selected corner right</string>
     <string name="cd_back_button">Go back</string>
     <string name="cd_guide_illustration">Illustration for guide step %1$d</string>
+
+    <!-- Reports -->
+    <string name="reports_title">Reports</string>
+    <string name="reports_create_heading">Create care report</string>
+    <string name="reports_saved_heading">Saved reports</string>
+    <string name="reports_empty_list">No saved reports yet.</string>
+    <string name="report_period_12h">Last 12 h</string>
+    <string name="report_period_24h">24 h</string>
+    <string name="report_period_7d">7 days</string>
+    <string name="report_period_custom">Custom</string>
+    <string name="report_hide_patient_name">Hide patient name</string>
+    <string name="report_create_pdf">Create PDF</string>
+    <string name="report_create_csv">Export CSV</string>
+    <string name="report_creating">Creating report...</string>
+    <string name="report_ready">Report ready: %1$s</string>
+    <string name="report_save_to_phone">Save to phone</string>
+    <string name="report_saved_to_phone">Saved to phone successfully.</string>
+    <string name="report_save_failed">Could not save file.</string>
+    <string name="report_share">Share</string>
 </resources>

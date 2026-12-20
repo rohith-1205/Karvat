@@ -58,6 +58,7 @@ import karvat.app.ui.InputSourcePolicy
 import karvat.app.ui.MonitorRoute
 import karvat.app.ui.NewPatientCalibrationChoiceScreen
 import karvat.app.ui.OnboardingGuideScreen
+import karvat.app.ui.ReportsScreen
 import karvat.app.ui.SettingsScreen
 import karvat.app.platform.VoiceLanguage
 import karvat.app.ui.StatsScreen
@@ -81,6 +82,7 @@ private enum class AppSubScreen {
     SETTINGS,
     HELP,
     GUIDE,
+    REPORTS,
     CARE_PLAN,
     CALIBRATE,
     POSE_DEBUG,
@@ -376,6 +378,7 @@ private fun MainMonitorFlow(
             repository = repository,
             patientId = prefs.activePatientId,
             patientAlias = prefs.carePlan?.patientAlias ?: prefs.activeProfile?.alias,
+            onCreateReport = { subScreen = AppSubScreen.REPORTS },
             onBack = { subScreen = AppSubScreen.NONE }
         )
         AppSubScreen.STATS -> StatsScreen(
@@ -413,6 +416,7 @@ private fun MainMonitorFlow(
             },
             onOpenGuide = { subScreen = AppSubScreen.GUIDE },
             onOpenHelp = { subScreen = AppSubScreen.HELP },
+            onOpenReports = { subScreen = AppSubScreen.REPORTS },
             profiles = prefs.profiles,
             activePatientId = prefs.activePatientId,
             onSwitchPatient = {
@@ -454,6 +458,13 @@ private fun MainMonitorFlow(
             onOpenPoseDebug = { subScreen = AppSubScreen.POSE_DEBUG },
             onOpenDataset = { subScreen = AppSubScreen.DATASET },
             onOpenTrials = { subScreen = AppSubScreen.TRIALS },
+            onBack = { subScreen = AppSubScreen.NONE }
+        )
+        AppSubScreen.REPORTS -> ReportsScreen(
+            repository = repository,
+            patientId = prefs.activePatientId ?: "legacy",
+            carePlan = prefs.carePlan,
+            rotationOrder = prefs.rotationOrder,
             onBack = { subScreen = AppSubScreen.NONE }
         )
         AppSubScreen.HELP -> HelpScreen(
