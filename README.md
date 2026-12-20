@@ -110,6 +110,6 @@ bash scripts/release_check.sh
 
 ## Team
 
-- `[Name 1 — Role]`
-- `[Name 2 — Role]`
-- `[Name 3 — Role]`
+- Rohith S — Team Leader
+- Sanjay Krishnaa S I — Member
+- Thilak Sujan K S — Member
