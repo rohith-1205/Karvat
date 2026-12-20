@@ -62,8 +62,17 @@ object PostureConfig {
     /** Maximum normalized distance used to reward continuity with the patient's previous position (starting value — tune on real data). */
     const val CONTINUITY_MAX_DIST = 0.50f
 
-    /** Minimum bed ROI width/height fraction enforced while dragging corners (starting value — tune on real data). */
+    /** Minimum bed ROI width/height fraction enforced while dragging legacy rectangle corners (starting value — tune on real data). */
     const val MIN_BED_ROI_SIZE = 0.15f
+
+    /** Minimum bed quad area fraction of the image (5%) required for a valid 4-corner shape. */
+    const val MIN_BED_QUAD_AREA = 0.05f
+
+    /** Minimum edge length fraction of the image (5%) required for every edge of a valid bed quad. */
+    const val MIN_BED_QUAD_EDGE = 0.05f
+
+    /** Numerical tolerance for point-in-quad, convexity, and segment-intersection checks. */
+    const val QUAD_EPSILON = 1e-6f
 
     /** Number of recent valid 3D roll samples kept by PostureStabilizer (starting value — tune on real blanket clips). */
     const val STABILIZER_BUFFER_SIZE = 5

@@ -316,7 +316,7 @@ class PostureStabilityTest {
         tracker.setSampleIntervalMs(5_000L)
 
         val config = CameraConfig(
-            bedRoi = BedRoi(0.1f, 0.1f, 0.9f, 0.9f),
+            bedQuad = BedQuad.fromRect(BedRoi(0.1f, 0.1f, 0.9f, 0.9f)),
             supineNormalRef = Vec3(0f, -1f, 0f),
             reportLeftRight = false
         )

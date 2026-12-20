@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -47,6 +48,7 @@ import karvat.app.ui.theme.PostureTeal
 import karvat.app.ui.theme.PostureViolet
 import karvat.core.model.Landmark
 import karvat.core.model.Posture
+import karvat.core.posture.BedQuad
 import karvat.core.posture.BedRoi
 import karvat.core.posture.FrameMapping
 import karvat.core.posture.PostureConfig
@@ -250,7 +252,69 @@ fun PoseSkeletonOverlay(
     }
 }
 
-/** Draws a read-only dashed bed ROI outline aligned with the FIT_CENTER PreviewView image rect. */
+/** Draws a read-only translucent polygon with a dashed outline for the calibrated [BedQuad]. */
+@Composable
+fun BedQuadOverlay(
+    bedQuad: BedQuad,
+    extraRotationDegrees: Int,
+    frameWidth: Int = 480,
+    frameHeight: Int = 640,
+    modifier: Modifier = Modifier,
+    borderColor: Color = Mint,
+    showCornerLabels: Boolean = false
+) {
+    val textMeasurer = rememberTextMeasurer()
+    val cornerLabelStyle = remember {
+        TextStyle(
+            color = Color(0xFFE2E8F0),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+
+    Canvas(modifier = modifier) {
+        val fittedRect = FrameMapping.fittedImageRect(
+            viewWidth = size.width,
+            viewHeight = size.height,
+            frameWidth = frameWidth,
+            frameHeight = frameHeight
+        )
+        val screenQuad = FrameMapping.bedQuadToScreenQuad(
+            bedQuad = bedQuad,
+            extraRotationDegrees = extraRotationDegrees,
+            fittedRect = fittedRect
+        )
+        val path = Path().apply {
+            moveTo(screenQuad.topLeft.x, screenQuad.topLeft.y)
+            lineTo(screenQuad.topRight.x, screenQuad.topRight.y)
+            lineTo(screenQuad.bottomRight.x, screenQuad.bottomRight.y)
+            lineTo(screenQuad.bottomLeft.x, screenQuad.bottomLeft.y)
+            close()
+        }
+
+        drawPath(path = path, color = borderColor.copy(alpha = 0.10f))
+        drawPath(
+            path = path,
+            color = borderColor,
+            style = Stroke(
+                width = 4f,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f)
+            )
+        )
+
+        if (showCornerLabels) {
+            val labels = listOf("TL", "TR", "BR", "BL")
+            screenQuad.corners.forEachIndexed { idx, corner ->
+                val measured = textMeasurer.measure(labels[idx], style = cornerLabelStyle)
+                val x = (corner.x - measured.size.width / 2f).coerceIn(0f, (size.width - measured.size.width).coerceAtLeast(0f))
+                val y = (corner.y - measured.size.height - 6f).coerceIn(0f, (size.height - measured.size.height).coerceAtLeast(0f))
+                drawText(textLayoutResult = measured, topLeft = Offset(x, y))
+            }
+        }
+    }
+}
+
+/** Legacy convenience wrapper drawing a rectangular [BedRoi] as a [BedQuad]. */
 @Composable
 fun BedRoiOverlay(
     bedRoi: BedRoi,
@@ -260,34 +324,14 @@ fun BedRoiOverlay(
     modifier: Modifier = Modifier,
     borderColor: Color = Mint
 ) {
-    Canvas(modifier = modifier) {
-        val fittedRect = FrameMapping.fittedImageRect(
-            viewWidth = size.width,
-            viewHeight = size.height,
-            frameWidth = frameWidth,
-            frameHeight = frameHeight
-        )
-        val screenRect = FrameMapping.bedRoiToScreenRect(
-            bedRoi = bedRoi,
-            extraRotationDegrees = extraRotationDegrees,
-            fittedRect = fittedRect
-        )
-
-        drawRect(
-            color = borderColor.copy(alpha = 0.08f),
-            topLeft = Offset(screenRect.left, screenRect.top),
-            size = Size(screenRect.width, screenRect.height)
-        )
-        drawRect(
-            color = borderColor,
-            topLeft = Offset(screenRect.left, screenRect.top),
-            size = Size(screenRect.width, screenRect.height),
-            style = Stroke(
-                width = 4f,
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f)
-            )
-        )
-    }
+    BedQuadOverlay(
+        bedQuad = BedQuad.fromRect(bedRoi),
+        extraRotationDegrees = extraRotationDegrees,
+        frameWidth = frameWidth,
+        frameHeight = frameHeight,
+        modifier = modifier,
+        borderColor = borderColor
+    )
 }
 
 /** Maps a [Posture] to its distinct HUD accent color. */

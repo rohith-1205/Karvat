@@ -17,9 +17,9 @@ data class BedRoi(
         x in left..right && y in top..bottom
 }
 
-/** Saved camera orientation, bed bounds, side sign, and optional 3D supine reference. */
+/** Saved camera orientation, free 4-corner bed quad, side sign, and optional 3D supine reference. */
 data class CameraConfig(
-    val bedRoi: BedRoi = BedRoi(),
+    val bedQuad: BedQuad = BedQuad.FULL_FRAME,
     val extraRotationDeg: Int = 0,
     val sideSign: Int = 1,
     val reportLeftRight: Boolean = false,

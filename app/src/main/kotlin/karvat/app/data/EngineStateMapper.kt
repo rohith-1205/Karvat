@@ -60,11 +60,15 @@ fun PersistedEngineState.toRestoredCareState(plan: CarePlan): CareState {
 /** Compact JSON representation of [CameraConfig] for session audit rows. */
 fun CameraConfig.toAuditJson(): String = String.format(
     Locale.US,
-    "{\"bedRoi\":{\"l\":%.4f,\"t\":%.4f,\"r\":%.4f,\"b\":%.4f},\"rot\":%d,\"sideSign\":%d,\"lr\":%b}",
-    bedRoi.left,
-    bedRoi.top,
-    bedRoi.right,
-    bedRoi.bottom,
+    "{\"bedQuad\":{\"tl\":[%.4f,%.4f],\"tr\":[%.4f,%.4f],\"br\":[%.4f,%.4f],\"bl\":[%.4f,%.4f]},\"rot\":%d,\"sideSign\":%d,\"lr\":%b}",
+    bedQuad.topLeft.x,
+    bedQuad.topLeft.y,
+    bedQuad.topRight.x,
+    bedQuad.topRight.y,
+    bedQuad.bottomRight.x,
+    bedQuad.bottomRight.y,
+    bedQuad.bottomLeft.x,
+    bedQuad.bottomLeft.y,
     extraRotationDeg,
     sideSign,
     reportLeftRight

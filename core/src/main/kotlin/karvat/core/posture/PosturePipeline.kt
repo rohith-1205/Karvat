@@ -66,7 +66,7 @@ class PosturePipeline(
     fun evaluate(frame: PoseFrame, config: CameraConfig): PostureEvaluation {
         val pickedIndex = PersonPicker.pickIndex(
             poses = frame.poses,
-            bedRoi = config.bedRoi,
+            bedQuad = config.bedQuad,
             worldPoses = frame.worldPoses,
             lastPatientHipMid = lastPatientHipMid
         )

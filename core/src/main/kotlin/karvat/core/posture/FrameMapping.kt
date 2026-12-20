@@ -127,4 +127,44 @@ object FrameMapping {
             bottom = maxOf(p1.y, p2.y).coerceIn(0f, 1f)
         )
     }
+
+    /** Maps a [BedQuad] in analysis coordinates into preview-normalized [0..1] coordinates. */
+    fun bedQuadToPreviewQuad(bedQuad: BedQuad, extraRotationDegrees: Int): BedQuad = BedQuad(
+        topLeft = unrotatePoint(bedQuad.topLeft.x, bedQuad.topLeft.y, extraRotationDegrees),
+        topRight = unrotatePoint(bedQuad.topRight.x, bedQuad.topRight.y, extraRotationDegrees),
+        bottomRight = unrotatePoint(bedQuad.bottomRight.x, bedQuad.bottomRight.y, extraRotationDegrees),
+        bottomLeft = unrotatePoint(bedQuad.bottomLeft.x, bedQuad.bottomLeft.y, extraRotationDegrees)
+    )
+
+    /** Maps a preview-normalized [0..1] [BedQuad] into analysis-frame coordinates. */
+    fun previewQuadToBedQuad(previewQuad: BedQuad, extraRotationDegrees: Int): BedQuad = BedQuad(
+        topLeft = rotatePoint(previewQuad.topLeft.x, previewQuad.topLeft.y, extraRotationDegrees),
+        topRight = rotatePoint(previewQuad.topRight.x, previewQuad.topRight.y, extraRotationDegrees),
+        bottomRight = rotatePoint(previewQuad.bottomRight.x, previewQuad.bottomRight.y, extraRotationDegrees),
+        bottomLeft = rotatePoint(previewQuad.bottomLeft.x, previewQuad.bottomLeft.y, extraRotationDegrees)
+    )
+
+    /** Maps a [BedQuad] in analysis coordinates into screen-space corners inside [fittedRect]. */
+    fun bedQuadToScreenQuad(
+        bedQuad: BedQuad,
+        extraRotationDegrees: Int,
+        fittedRect: FittedRect
+    ): BedQuad = BedQuad(
+        topLeft = analysisToScreen(bedQuad.topLeft.x, bedQuad.topLeft.y, extraRotationDegrees, fittedRect),
+        topRight = analysisToScreen(bedQuad.topRight.x, bedQuad.topRight.y, extraRotationDegrees, fittedRect),
+        bottomRight = analysisToScreen(bedQuad.bottomRight.x, bedQuad.bottomRight.y, extraRotationDegrees, fittedRect),
+        bottomLeft = analysisToScreen(bedQuad.bottomLeft.x, bedQuad.bottomLeft.y, extraRotationDegrees, fittedRect)
+    )
+
+    /** Maps screen-space corners inside [fittedRect] back into a clamped analysis-frame [BedQuad]. */
+    fun screenQuadToBedQuad(
+        screenQuad: BedQuad,
+        extraRotationDegrees: Int,
+        fittedRect: FittedRect
+    ): BedQuad = BedQuad(
+        topLeft = screenToAnalysis(screenQuad.topLeft.x, screenQuad.topLeft.y, extraRotationDegrees, fittedRect),
+        topRight = screenToAnalysis(screenQuad.topRight.x, screenQuad.topRight.y, extraRotationDegrees, fittedRect),
+        bottomRight = screenToAnalysis(screenQuad.bottomRight.x, screenQuad.bottomRight.y, extraRotationDegrees, fittedRect),
+        bottomLeft = screenToAnalysis(screenQuad.bottomLeft.x, screenQuad.bottomLeft.y, extraRotationDegrees, fittedRect)
+    )
 }

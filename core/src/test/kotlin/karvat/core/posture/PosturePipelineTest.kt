@@ -13,8 +13,8 @@ import org.junit.jupiter.api.Test
 class PosturePipelineTest {
 
     private val pipeline = PosturePipeline()
-    private val defaultBedRoi = BedRoi(left = 0.2f, top = 0.1f, right = 0.8f, bottom = 0.9f)
-    private val defaultConfig = CameraConfig(bedRoi = defaultBedRoi)
+    private val defaultBedQuad = BedQuad.fromRect(BedRoi(left = 0.2f, top = 0.1f, right = 0.8f, bottom = 0.9f))
+    private val defaultConfig = CameraConfig(bedQuad = defaultBedQuad)
 
     @Test
     fun `supine body with wide shoulders and centred nose classifies as SUPINE`() {
@@ -174,7 +174,7 @@ class PosturePipelineTest {
             coreVisibility = 0.92f
         )
 
-        val picked = PersonPicker.pick(listOf(lowerVis, higherVis), defaultBedRoi)
+        val picked = PersonPicker.pick(listOf(lowerVis, higherVis), defaultBedQuad)
         assertEquals(higherVis, picked)
     }
 

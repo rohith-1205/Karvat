@@ -175,8 +175,8 @@ fun DebugPoseScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        BedRoiOverlay(
-            bedRoi = savedConfig.bedRoi,
+        BedQuadOverlay(
+            bedQuad = savedConfig.bedQuad,
             extraRotationDegrees = savedConfig.extraRotationDeg,
             frameWidth = previewFrameSize.first,
             frameHeight = previewFrameSize.second,

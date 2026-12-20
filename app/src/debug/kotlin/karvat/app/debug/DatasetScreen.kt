@@ -57,7 +57,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import karvat.app.camera.CameraConfigStore
 import karvat.app.camera.CameraController
 import karvat.app.pose.MediaPipePoseEngine
-import karvat.app.ui.BedRoiOverlay
+import karvat.app.ui.BedQuadOverlay
 import karvat.app.ui.CameraAccessGate
 import karvat.app.ui.PoseSkeletonOverlay
 import karvat.app.ui.postureColor
@@ -339,8 +339,8 @@ fun DatasetScreen(
                 factory = { previewView },
                 modifier = Modifier.fillMaxSize()
             )
-            BedRoiOverlay(
-                bedRoi = savedConfig.bedRoi,
+            BedQuadOverlay(
+                bedQuad = savedConfig.bedQuad,
                 extraRotationDegrees = savedConfig.extraRotationDeg,
                 frameWidth = previewFrameSize.first,
                 frameHeight = previewFrameSize.second,

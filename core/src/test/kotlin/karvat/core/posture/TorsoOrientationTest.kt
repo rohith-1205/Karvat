@@ -16,7 +16,7 @@ import kotlin.math.sin
 class TorsoOrientationTest {
 
     private val pipeline = PosturePipeline()
-    private val bedRoi = BedRoi(left = 0.1f, top = 0.1f, right = 0.9f, bottom = 0.9f)
+    private val bedQuad = BedQuad.fromRect(BedRoi(left = 0.1f, top = 0.1f, right = 0.9f, bottom = 0.9f))
 
     @Test
     fun `foot of bed foreshortened side-lying pose with stacked shoulders is SIDE not SUPINE in 2D fallback`() {
@@ -40,7 +40,7 @@ class TorsoOrientationTest {
 
         val obs = pipeline.process(
             PoseFrame(1L, listOf(pose), 10, "CPU"),
-            CameraConfig(bedRoi = bedRoi, reportLeftRight = false)
+            CameraConfig(bedQuad = bedQuad, reportLeftRight = false)
         )
         assertEquals(Posture.SIDE, obs.posture)
         assertEquals(Quality.OK, obs.quality)
@@ -59,7 +59,7 @@ class TorsoOrientationTest {
             val supineWorld = buildWorldPose(spineDir, leftDir, rollDeg = 0f)
             val supineRef = TorsoOrientation.chestNormal(supineWorld)
             assertNotNull(supineRef)
-            val cfg = CameraConfig(bedRoi = bedRoi, sideSign = 1, reportLeftRight = true, supineNormalRef = supineRef)
+            val cfg = CameraConfig(bedQuad = bedQuad, sideSign = 1, reportLeftRight = true, supineNormalRef = supineRef)
             val imagePose = validImagePose()
 
             // Feed 3 steady frames per posture so the default PostureStabilizer leaves "Settling".
@@ -103,14 +103,14 @@ class TorsoOrientationTest {
         val normalObs = processSteady3d(
             imagePose,
             leftWorld,
-            CameraConfig(bedRoi = bedRoi, sideSign = 1, reportLeftRight = true, supineNormalRef = supineRef),
+            CameraConfig(bedQuad = bedQuad, sideSign = 1, reportLeftRight = true, supineNormalRef = supineRef),
             startTimeMs = 1_000L
         )
         pipeline.onCalibrationChanged()
         val flippedObs = processSteady3d(
             imagePose,
             leftWorld,
-            CameraConfig(bedRoi = bedRoi, sideSign = -1, reportLeftRight = true, supineNormalRef = supineRef),
+            CameraConfig(bedQuad = bedQuad, sideSign = -1, reportLeftRight = true, supineNormalRef = supineRef),
             startTimeMs = 5_000L
         )
 
@@ -123,7 +123,7 @@ class TorsoOrientationTest {
         val spine = Vec3(0f, 0f, -1f)
         val left = Vec3(1f, 0f, 0f)
         val supineRef = TorsoOrientation.chestNormal(buildWorldPose(spine, left, 0f))!!
-        val cfg = CameraConfig(bedRoi = bedRoi, sideSign = 1, reportLeftRight = true, supineNormalRef = supineRef)
+        val cfg = CameraConfig(bedQuad = bedQuad, sideSign = 1, reportLeftRight = true, supineNormalRef = supineRef)
         val imagePose = validImagePose()
 
         var t = 1_000L
@@ -142,7 +142,7 @@ class TorsoOrientationTest {
         val spine = Vec3(0f, 0f, -1f)
         val left = Vec3(1f, 0f, 0f)
         val supineRef = TorsoOrientation.chestNormal(buildWorldPose(spine, left, 0f))!!
-        val cfg = CameraConfig(bedRoi = bedRoi, supineNormalRef = supineRef)
+        val cfg = CameraConfig(bedQuad = bedQuad, supineNormalRef = supineRef)
 
         // Missing world landmarks -> hasRoll = false -> 2D fallback (un-stabilized) returns SUPINE.
         val fallbackPipeline = PosturePipeline(useStabilizer = false)

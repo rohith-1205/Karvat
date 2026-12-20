@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -61,14 +62,13 @@ import karvat.core.Config
 import karvat.core.model.PoseFrame
 import karvat.core.model.Posture
 import android.view.HapticFeedbackConstants
-import karvat.core.posture.BedRoi
-import karvat.core.posture.BedRoiDragMath
-import karvat.core.posture.BedBoxGrab
+import karvat.core.posture.BedQuad
+import karvat.core.posture.BedQuadDragMath
+import karvat.core.posture.BedQuadGrab
 import karvat.core.posture.CameraConfig
 import karvat.core.posture.FittedRect
 import karvat.core.posture.FrameMapping
 import karvat.core.posture.LeftSideCalibrationCheck
-import karvat.core.posture.NormalizedBox
 import karvat.core.posture.PersonPicker
 import karvat.core.posture.PoseLandmarkIndex
 import karvat.core.posture.PostureConfig
@@ -131,7 +131,7 @@ fun CalibrateScreen(
 
     var step by remember { mutableStateOf(CalibrationStep.PLACE_PHONE) }
     var draftConfig by remember { mutableStateOf(CameraConfig()) }
-    var previewRect by remember { mutableStateOf(NormalizedRect(0.12f, 0.12f, 0.88f, 0.88f)) }
+    var previewQuad by remember { mutableStateOf(BedQuad.DEFAULT_CALIBRATION) }
     var latestFrame by remember { mutableStateOf<PoseFrame?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
@@ -165,7 +165,7 @@ fun CalibrateScreen(
         for (tick in 1..totalSteps) {
             val frame = latestFrameState
             val worldPose = frame?.let { f ->
-                val pickedIdx = PersonPicker.pickIndex(f.poses, draftConfigState.bedRoi, f.worldPoses)
+                val pickedIdx = PersonPicker.pickIndex(f.poses, draftConfigState.bedQuad, f.worldPoses)
                 pickedIdx?.let { f.worldPoses.getOrNull(it) }
             }
             if (worldPose != null && TorsoOrientation.hasUsableVisibility(worldPose)) {
@@ -207,7 +207,7 @@ fun CalibrateScreen(
         val loaded = configStore.load()
         draftConfig = loaded
         cameraController.setExtraRotationDegrees(loaded.extraRotationDeg)
-        previewRect = initialPreviewRectFor(loaded)
+        previewQuad = initialPreviewQuadFor(loaded)
     }
 
     DisposableEffect(poseEngine, cameraController) {
@@ -263,14 +263,14 @@ fun CalibrateScreen(
         when (step) {
             CalibrationStep.PLACE_PHONE -> Unit
             CalibrationStep.MARK_BED -> {
-                BedRoiEditorOverlay(
-                    rect = previewRect,
+                BedQuadEditorOverlay(
+                    quad = previewQuad,
                     frameWidth = previewFrameSize.first,
                     frameHeight = previewFrameSize.second,
-                    onRectChange = { updated ->
-                        previewRect = updated
+                    onQuadChange = { updated ->
+                        previewQuad = updated
                         draftConfig = draftConfig.copy(
-                            bedRoi = previewRectToBedRoi(updated, draftConfig.extraRotationDeg)
+                            bedQuad = FrameMapping.previewQuadToBedQuad(updated, draftConfig.extraRotationDeg)
                         )
                     },
                     modifier = Modifier.fillMaxSize()
@@ -278,8 +278,8 @@ fun CalibrateScreen(
             }
             CalibrationStep.CAPTURE_BACK,
             CalibrationStep.CHECK_LEFT -> {
-                BedRoiOverlay(
-                    bedRoi = draftConfig.bedRoi,
+                BedQuadOverlay(
+                    bedQuad = draftConfig.bedQuad,
                     extraRotationDegrees = draftConfig.extraRotationDeg,
                     frameWidth = previewFrameSize.first,
                     frameHeight = previewFrameSize.second,
@@ -335,14 +335,14 @@ fun CalibrateScreen(
                     cameraController.setExtraRotationDegrees(nextRotation)
                     draftConfig = draftConfig.copy(
                         extraRotationDeg = nextRotation,
-                        bedRoi = previewRectToBedRoi(previewRect, nextRotation)
+                        bedQuad = FrameMapping.previewQuadToBedQuad(previewQuad, nextRotation)
                     )
                 },
                 onResetBed = {
-                    val resetRect = NormalizedRect(0.12f, 0.12f, 0.88f, 0.88f)
-                    previewRect = resetRect
+                    val resetQuad = BedQuad.DEFAULT_CALIBRATION
+                    previewQuad = resetQuad
                     draftConfig = draftConfig.copy(
-                        bedRoi = previewRectToBedRoi(resetRect, draftConfig.extraRotationDeg)
+                        bedQuad = FrameMapping.previewQuadToBedQuad(resetQuad, draftConfig.extraRotationDeg)
                     )
                 },
                 onCaptureBack = {
@@ -375,7 +375,7 @@ fun CalibrateScreen(
                     step = when (step) {
                         CalibrationStep.PLACE_PHONE -> {
                             draftConfig = draftConfig.copy(
-                                bedRoi = previewRectToBedRoi(previewRect, draftConfig.extraRotationDeg)
+                                bedQuad = FrameMapping.previewQuadToBedQuad(previewQuad, draftConfig.extraRotationDeg)
                             )
                             CalibrationStep.MARK_BED
                         }
@@ -696,7 +696,7 @@ private fun CalibrationControls(
                         .fillMaxWidth()
                         .height(48.dp)
                 ) {
-                    Text("Reset rectangle", color = Color.White)
+                    Text("Reset shape", color = Color.White)
                 }
             }
             CalibrationStep.CAPTURE_BACK -> {
@@ -844,17 +844,17 @@ private fun CalibrationControls(
 }
 
 @Composable
-private fun BedRoiEditorOverlay(
-    rect: NormalizedRect,
+private fun BedQuadEditorOverlay(
+    quad: BedQuad,
     frameWidth: Int,
     frameHeight: Int,
-    onRectChange: (NormalizedRect) -> Unit,
+    onQuadChange: (BedQuad) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val currentRect by rememberUpdatedState(rect)
+    val currentQuad by rememberUpdatedState(quad)
     val currentFrameW by rememberUpdatedState(frameWidth)
     val currentFrameH by rememberUpdatedState(frameHeight)
-    val currentOnRectChange by rememberUpdatedState(onRectChange)
+    val currentOnQuadChange by rememberUpdatedState(onQuadChange)
     val view = LocalView.current
     val density = LocalDensity.current
     // 40 dp hit-test radius around each 16 dp visible dot (48+ dp effective touch target).
@@ -862,7 +862,8 @@ private fun BedRoiEditorOverlay(
     val handleRadiusPx = with(density) { 8.dp.toPx() }
     val touchRingRadiusPx = with(density) { 24.dp.toPx() }
 
-    var activeGrab by remember { mutableStateOf<BedBoxGrab?>(null) }
+    var activeGrab by remember { mutableStateOf<BedQuadGrab?>(null) }
+    var lastMoveBlocked by remember { mutableStateOf(false) }
 
     Canvas(
         modifier = modifier.pointerInput(Unit) {
@@ -874,20 +875,15 @@ private fun BedRoiEditorOverlay(
                         currentFrameW,
                         currentFrameH
                     )
-                    val box = NormalizedBox(
-                        left = currentRect.left,
-                        top = currentRect.top,
-                        right = currentRect.right,
-                        bottom = currentRect.bottom
-                    )
-                    val grab = BedRoiDragMath.beginGrab(
-                        box = box,
+                    val grab = BedQuadDragMath.beginGrab(
+                        quad = currentQuad,
                         pointerX = startOffset.x,
                         pointerY = startOffset.y,
                         fitted = fitted,
                         touchRadiusPx = touchRadiusPx
                     )
                     activeGrab = grab
+                    lastMoveBlocked = false
                     if (grab != null) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     }
@@ -897,8 +893,12 @@ private fun BedRoiEditorOverlay(
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     }
                     activeGrab = null
+                    lastMoveBlocked = false
                 },
-                onDragCancel = { activeGrab = null },
+                onDragCancel = {
+                    activeGrab = null
+                    lastMoveBlocked = false
+                },
                 onDrag = { change, _ ->
                     val grab = activeGrab ?: return@detectDragGestures
                     change.consume()
@@ -908,50 +908,45 @@ private fun BedRoiEditorOverlay(
                         currentFrameW,
                         currentFrameH
                     )
-                    val updated = BedRoiDragMath.updateDrag(
+                    val result = BedQuadDragMath.updateDrag(
                         grab = grab,
+                        lastValidQuad = currentQuad,
                         pointerX = change.position.x,
                         pointerY = change.position.y,
-                        fitted = fitted,
-                        minSize = PostureConfig.MIN_BED_ROI_SIZE
+                        fitted = fitted
                     )
-                    currentOnRectChange(
-                        NormalizedRect(
-                            left = updated.left,
-                            top = updated.top,
-                            right = updated.right,
-                            bottom = updated.bottom
-                        )
-                    )
+                    if (result.blocked) {
+                        if (!lastMoveBlocked) {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        lastMoveBlocked = true
+                    } else {
+                        lastMoveBlocked = false
+                        currentOnQuadChange(result.quad)
+                    }
                 }
             )
         }
     ) {
         val fitted = FrameMapping.fittedImageRect(size.width, size.height, frameWidth, frameHeight)
-        val leftPx = fitted.left + rect.left * fitted.width
-        val topPx = fitted.top + rect.top * fitted.height
-        val rightPx = fitted.left + rect.right * fitted.width
-        val bottomPx = fitted.top + rect.bottom * fitted.height
+        val screenCorners = quad.corners.map { c ->
+            Offset(
+                x = fitted.left + c.x * fitted.width,
+                y = fitted.top + c.y * fitted.height
+            )
+        }
+        val path = Path().apply {
+            moveTo(screenCorners[0].x, screenCorners[0].y)
+            lineTo(screenCorners[1].x, screenCorners[1].y)
+            lineTo(screenCorners[2].x, screenCorners[2].y)
+            lineTo(screenCorners[3].x, screenCorners[3].y)
+            close()
+        }
 
-        drawRect(
-            color = Mint.copy(alpha = 0.14f),
-            topLeft = Offset(leftPx, topPx),
-            size = Size(rightPx - leftPx, bottomPx - topPx)
-        )
-        drawRect(
-            color = Mint,
-            topLeft = Offset(leftPx, topPx),
-            size = Size(rightPx - leftPx, bottomPx - topPx),
-            style = Stroke(width = 5f)
-        )
+        drawPath(path = path, color = Mint.copy(alpha = 0.14f))
+        drawPath(path = path, color = Mint, style = Stroke(width = 5f))
 
-        val corners = listOf(
-            Offset(leftPx, topPx),
-            Offset(rightPx, topPx),
-            Offset(leftPx, bottomPx),
-            Offset(rightPx, bottomPx)
-        )
-        corners.forEach { corner ->
+        screenCorners.forEach { corner ->
             // Subtle 48 dp halo indicates the generous touch target around each 16 dp dot.
             drawCircle(
                 color = Mint.copy(alpha = 0.18f),
@@ -972,11 +967,11 @@ private fun BedRoiEditorOverlay(
     }
 }
 
-private fun initialPreviewRectFor(config: CameraConfig): NormalizedRect {
-    if (config.bedRoi == BedRoi()) {
-        return NormalizedRect(0.12f, 0.12f, 0.88f, 0.88f)
+private fun initialPreviewQuadFor(config: CameraConfig): BedQuad {
+    if (config.bedQuad == BedQuad.FULL_FRAME || !config.bedQuad.isValid()) {
+        return BedQuad.DEFAULT_CALIBRATION
     }
-    return bedRoiToPreviewRect(config.bedRoi, config.extraRotationDeg)
+    return FrameMapping.bedQuadToPreviewQuad(config.bedQuad, config.extraRotationDeg)
 }
 
 private fun bestCoreVisibility(frame: PoseFrame?): Float {

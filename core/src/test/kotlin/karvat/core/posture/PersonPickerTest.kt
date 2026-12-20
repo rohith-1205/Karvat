@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test
 
 class PersonPickerTest {
 
-    private val bedRoi = BedRoi(left = 0.15f, top = 0.25f, right = 0.85f, bottom = 0.75f)
+    private val bedQuad = BedQuad.fromRect(BedRoi(left = 0.15f, top = 0.25f, right = 0.85f, bottom = 0.75f))
 
     @Test
     fun `caregiver standing beside bed overlapping ROI with higher visibility is rejected and patient is chosen`() {
@@ -34,7 +34,7 @@ class PersonPickerTest {
 
         val pickedIdx = PersonPicker.pickIndex(
             poses = listOf(caregiverImg, patientImg),
-            bedRoi = bedRoi,
+            bedQuad = bedQuad,
             worldPoses = listOf(caregiverWorld, patientWorld)
         )
         assertEquals(1, pickedIdx)
@@ -54,7 +54,7 @@ class PersonPickerTest {
         val uprightWorld = worldPoseWithSpine(Vec3(0f, -1f, 0f), visibility = 0.95f)
         val obs1 = pipeline.process(
             PoseFrame(1L, listOf(uprightImg), 10, "CPU", listOf(uprightWorld)),
-            CameraConfig(bedRoi = bedRoi)
+            CameraConfig(bedQuad = bedQuad)
         )
         assertEquals(Posture.NO_PERSON, obs1.posture)
         assertEquals(Quality.NO_PERSON, obs1.quality)
@@ -66,7 +66,7 @@ class PersonPickerTest {
             lh = Landmark(0.30f, 0.40f, 0.95f), // inside
             rh = Landmark(0.40f, 0.40f, 0.95f)  // inside
         )
-        assertNull(PersonPicker.pickIndex(listOf(halfInImg), bedRoi))
+        assertNull(PersonPicker.pickIndex(listOf(halfInImg), bedQuad))
     }
 
     @Test
@@ -88,7 +88,7 @@ class PersonPickerTest {
 
         val pickedIdx = PersonPicker.pickIndex(
             poses = listOf(movingSecondPerson, patient),
-            bedRoi = bedRoi,
+            bedQuad = bedQuad,
             lastPatientHipMid = lastHipMid
         )
         assertEquals(1, pickedIdx)

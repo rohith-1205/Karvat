@@ -599,8 +599,8 @@ private fun LiveCameraCard(
                         factory = { previewView },
                         modifier = Modifier.fillMaxSize()
                     )
-                    BedRoiOverlay(
-                        bedRoi = cameraConfig.bedRoi,
+                    BedQuadOverlay(
+                        bedQuad = cameraConfig.bedQuad,
                         extraRotationDegrees = cameraConfig.extraRotationDeg,
                         frameWidth = previewFrameSize.first,
                         frameHeight = previewFrameSize.second,

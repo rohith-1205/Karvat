@@ -9,9 +9,9 @@ import kotlin.math.hypot
  * passing caregivers.
  *
  * Scoring priority:
- * 1. Gate: >= 75% of shoulders+hips inside [bedRoi] (at least 3 of 4 core joints).
+ * 1. Gate: >= 75% of shoulders+hips inside [bedQuad] (at least 3 of 4 core joints).
  * 2. Gate: lying check — with 3D world landmarks, reject upright spines (standing/sitting);
- *    when the bed box has a clear long axis, require body axis alignment along it.
+ *    when the bed quad has a clear long axis, require body axis alignment along it.
  * 3. Continuity: strongly favour the pose closest to [lastPatientHipMid].
  * 4. Visibility: used only as a tie-breaker so a bright bystander never steals tracking.
  */
@@ -19,11 +19,11 @@ object PersonPicker {
 
     /**
      * Returns the index of the best qualifying patient pose inside [poses], or null if no
-     * pose passes the bed-ROI and lying checks (never falls back to a caregiver).
+     * pose passes the bed-quad and lying checks (never falls back to a caregiver).
      */
     fun pickIndex(
         poses: List<List<Landmark>>,
-        bedRoi: BedRoi,
+        bedQuad: BedQuad,
         worldPoses: List<List<Landmark>> = emptyList(),
         lastPatientHipMid: Point2D? = null
     ): Int? {
@@ -34,7 +34,7 @@ object PersonPicker {
             val pose = poses[index]
             if (pose.size < PoseLandmarkIndex.MIN_REQUIRED_LANDMARKS) continue
 
-            val roiFraction = coreJointsInsideRoiFraction(pose, bedRoi)
+            val roiFraction = coreJointsInsideRoiFraction(pose, bedQuad)
             if (roiFraction < PostureConfig.MIN_CORE_JOINTS_IN_ROI) continue
 
             val worldPose = worldPoses.getOrNull(index)
@@ -45,7 +45,7 @@ object PersonPicker {
                 continue
             }
 
-            val alignment = bedLongAxisAlignment(pose, bedRoi)
+            val alignment = bedLongAxisAlignment(pose, bedQuad)
             if (alignment < PostureConfig.MIN_BED_AXIS_ALIGNMENT) continue
 
             val hipMid = hipMidpoint(pose)
@@ -74,11 +74,11 @@ object PersonPicker {
     /** Convenience overload returning the picked landmark list instead of its index. */
     fun pick(
         poses: List<List<Landmark>>,
-        bedRoi: BedRoi,
+        bedQuad: BedQuad,
         worldPoses: List<List<Landmark>> = emptyList(),
         lastPatientHipMid: Point2D? = null
     ): List<Landmark>? =
-        pickIndex(poses, bedRoi, worldPoses, lastPatientHipMid)?.let { poses[it] }
+        pickIndex(poses, bedQuad, worldPoses, lastPatientHipMid)?.let { poses[it] }
 
     /** Computes the normalized hip midpoint of [pose]. */
     fun hipMidpoint(pose: List<Landmark>): Point2D {
@@ -90,31 +90,30 @@ object PersonPicker {
         )
     }
 
-    /** Fraction (0..1) of the 4 core joints (left/right shoulder & hip) inside [bedRoi]. */
-    fun coreJointsInsideRoiFraction(pose: List<Landmark>, bedRoi: BedRoi): Float {
+    /** Fraction (0..1) of the 4 core joints (left/right shoulder & hip) inside [bedQuad]. */
+    fun coreJointsInsideRoiFraction(pose: List<Landmark>, bedQuad: BedQuad): Float {
         if (pose.size < PoseLandmarkIndex.MIN_REQUIRED_LANDMARKS) return 0f
         var inside = 0
         for (idx in CORE_JOINT_INDICES) {
             val lm = pose[idx]
-            if (bedRoi.contains(lm.x, lm.y)) inside++
+            if (bedQuad.contains(lm.x, lm.y)) inside++
         }
         return inside / CORE_LANDMARK_COUNT
     }
 
     /**
-     * Alignment score `|cos(angle)|` in [0..1] between the torso axis and the bed box's long axis.
-     * When the bed box is nearly square (ambiguous long axis), returns 1.0 so we never falsely
+     * Alignment score `|cos(angle)|` in [0..1] between the torso axis and the bed quad's long axis.
+     * When the bed quad is nearly square (ambiguous long axis), returns 1.0 so we never falsely
      * reject a valid lying pose and rely on the 3D upright check instead.
      */
-    fun bedLongAxisAlignment(pose: List<Landmark>, bedRoi: BedRoi): Float {
-        val bedW = bedRoi.right - bedRoi.left
-        val bedH = bedRoi.bottom - bedRoi.top
-        val longAxisHorizontal = when {
-            bedW >= bedH * CLEAR_ASPECT_RATIO -> true
-            bedH >= bedW * CLEAR_ASPECT_RATIO -> false
-            else -> return 1f
-        }
+    fun bedLongAxisAlignment(pose: List<Landmark>, bedQuad: BedQuad): Float {
+        val meanSide = bedQuad.meanSideLength()
+        val meanEnd = bedQuad.meanEndLength()
+        val hasClearLongAxis = meanSide >= meanEnd * CLEAR_ASPECT_RATIO ||
+            meanEnd >= meanSide * CLEAR_ASPECT_RATIO
+        if (!hasClearLongAxis) return 1f
 
+        val axis = bedQuad.longAxis()
         val leftShoulder = pose[PoseLandmarkIndex.LEFT_SHOULDER]
         val rightShoulder = pose[PoseLandmarkIndex.RIGHT_SHOULDER]
         val leftHip = pose[PoseLandmarkIndex.LEFT_HIP]
@@ -124,7 +123,7 @@ object PersonPicker {
         val len = hypot(dx, dy)
         if (len < PostureConfig.TORSO_LEN_EPSILON) return 1f
 
-        return if (longAxisHorizontal) abs(dx) / len else abs(dy) / len
+        return abs((dx / len) * axis.x + (dy / len) * axis.y)
     }
 
     /** Mean visibility across left/right shoulders and left/right hips. */
