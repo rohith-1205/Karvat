@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Deep navy gradient (brand AppBackground) -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="0" android:endX="0" android:endY="108">
+                <item android:offset="0" android:color="#162B4A"/>
+                <item android:offset="1" android:color="#070B14"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Soft teal glow behind the figure -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="54" android:centerY="58" android:gradientRadius="40">
+                <item android:offset="0" android:color="#612DD4BF"/>
+                <item android:offset="1" android:color="#002DD4BF"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

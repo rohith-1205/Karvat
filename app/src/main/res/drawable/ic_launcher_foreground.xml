@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Turning arrow: the "karvat" (turn) every few hours -->
+    <path android:pathData="M38.3,74.09 A25.5,25.5 0 1,1 69.7,74.09"
+        android:strokeWidth="5.2" android:strokeLineCap="round" android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="28" android:startY="80" android:endX="82" android:endY="28">
+                <item android:offset="0" android:color="#2DD4BF"/>
+                <item android:offset="1" android:color="#38BDF8"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Amber arrowhead and start dot: warm, auspicious accent -->
+    <path android:pathData="M64.21,77.39 L73.42,77.88 L67.01,69.69 Z" android:strokeWidth="1.8" android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="60" android:startY="70" android:endX="74" android:endY="84">
+                <item android:offset="0" android:color="#FFC966"/>
+                <item android:offset="1" android:color="#F6B44B"/>
+            </gradient>
+        </aapt:attr>
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="60" android:startY="70" android:endX="74" android:endY="84">
+                <item android:offset="0" android:color="#FFC966"/>
+                <item android:offset="1" android:color="#F6B44B"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#F6B44B" android:pathData="M35.3,74.09 A3.0,3.0 0 1,0 41.3,74.09 A3.0,3.0 0 1,0 35.3,74.09 Z"/>
+    <!-- Resting patient: mattress, pillow, head, body under blanket -->
+    <path android:fillColor="#E638BDF8" android:pathData="M39,61 L69,61 Q71,61 71,63 L71,63.2 Q71,65.2 69,65.2 L39,65.2 Q37,65.2 37,63.2 L37,63 Q37,61 39,61 Z"/>
+    <path android:fillColor="#D9F8FAFC" android:pathData="M39.4,57 L45.2,57 Q47,57 47,58.8 Q47,60.2 45.6,60.2 L38.9,60.2 Q37.5,60.2 37.5,58.8 Q37.5,57 39.4,57 Z"/>
+    <path android:fillColor="#F8FAFC" android:pathData="M38.1,52.5 A4.3,4.3 0 1,0 46.7,52.5 A4.3,4.3 0 1,0 38.1,52.5 Z"/>
+    <path android:pathData="M47.2,60.2 C47.2,53 50.4,49.4 55,49.8 C58.6,50.1 60,52.5 62.2,52.5 C65.8,52.5 68.6,54.8 69.2,60.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="46" android:startY="50" android:endX="70" android:endY="62">
+                <item android:offset="0" android:color="#FFFFFF"/>
+                <item android:offset="1" android:color="#D6F6F1"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

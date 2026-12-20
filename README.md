@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/karvat_icon_512.png" alt="Karvat app icon" width="120" />
+</p>
+
 # Karvat
 
 Private, on-device Android turning assistant that helps caregivers keep bedridden patients on schedule.

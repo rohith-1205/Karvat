@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="18 18 72 72">
+<defs>
+  <clipPath id="m"><rect x="18" y="18" width="72" height="72" rx="36"/></clipPath>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="108" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#162B4A"/><stop offset="1" stop-color="#070B14"/>
+  </linearGradient>
+  <radialGradient id="glow" cx="54" cy="58" r="40" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#2DD4BF" stop-opacity="0.38"/>
+    <stop offset="1" stop-color="#2DD4BF" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="ring" x1="28" y1="80" x2="82" y2="28" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#2DD4BF"/><stop offset="1" stop-color="#38BDF8"/>
+  </linearGradient>
+  <linearGradient id="amber" x1="60" y1="70" x2="74" y2="84" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#FFC966"/><stop offset="1" stop-color="#F6B44B"/>
+  </linearGradient>
+  <linearGradient id="blanket" x1="46" y1="50" x2="70" y2="62" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#D6F6F1"/>
+  </linearGradient>
+</defs>
+<g clip-path="url(#m)">
+<rect width="108" height="108" fill="url(#bg)"/>
+<rect width="108" height="108" fill="url(#glow)"/>
+<path d="M38.3,74.09 A25.5,25.5 0 1,1 69.7,74.09" fill="none" stroke="url(#ring)" stroke-width="5.2" stroke-linecap="round"/>
+<path d="M64.21,77.39 L73.42,77.88 L67.01,69.69 Z" fill="url(#amber)" stroke="url(#amber)" stroke-width="1.8" stroke-linejoin="round"/>
+<circle cx="38.3" cy="74.09" r="3.0" fill="#F6B44B"/>
+<path d="M39,61 L69,61 Q71,61 71,63 L71,63.2 Q71,65.2 69,65.2 L39,65.2 Q37,65.2 37,63.2 L37,63 Q37,61 39,61 Z" fill="#38BDF8" fill-opacity="0.9"/>
+<path d="M39.4,57 L45.2,57 Q47,57 47,58.8 Q47,60.2 45.6,60.2 L38.9,60.2 Q37.5,60.2 37.5,58.8 Q37.5,57 39.4,57 Z" fill="#F8FAFC" fill-opacity="0.85"/>
+<path d="M38.1,52.5 A4.3,4.3 0 1,0 46.7,52.5 A4.3,4.3 0 1,0 38.1,52.5 Z" fill="#F8FAFC"/>
+<path d="M47.2,60.2 C47.2,53 50.4,49.4 55,49.8 C58.6,50.1 60,52.5 62.2,52.5 C65.8,52.5 68.6,54.8 69.2,60.2 Z" fill="url(#blanket)"/>
+</g>
+</svg>
