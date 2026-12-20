@@ -29,6 +29,14 @@ enum class TurnConfirmationMode {
     AUTOMATIC
 }
 
+/** Live two-stage turn detection status shown in the Home stage chip. */
+enum class TurnStage {
+    WATCHING,
+    TURN_SEEN,
+    TURN_COUNTED,
+    TURN_CANCELLED
+}
+
 /** Immutable snapshot of the care engine exposed over StateFlow. */
 data class CareState(
     val type: CareStateType = CareStateType.SETUP,
@@ -44,7 +52,10 @@ data class CareState(
     val viewLostReason: String? = null,
     val activeSegmentPosture: Posture = currentPosture,
     val activeSegmentStartedAt: Long = lastConfirmedAt,
-    val isAutoTurnPendingConfirm: Boolean = false
+    val isAutoTurnPendingConfirm: Boolean = false,
+    val turnStage: TurnStage = TurnStage.WATCHING,
+    val seenPosture: Posture? = null,
+    val turnCancelledPosture: Posture? = null
 )
 
 /** Discrete audit and notification events emitted by the care engine. */
@@ -87,4 +98,10 @@ sealed class CareEvent {
     data class Paused(val at: Long, val reason: String? = null) : CareEvent()
 
     data class Resumed(val at: Long) : CareEvent()
+
+    /** Stage 1: new posture reached quorum quickly; shown on Home without logging or resetting. */
+    data class TurnSeen(val to: Posture, val at: Long) : CareEvent()
+
+    /** Patient returned to the prior posture before Stage 2 hold completed; nothing logged. */
+    data class TurnCancelled(val backTo: Posture, val at: Long) : CareEvent()
 }

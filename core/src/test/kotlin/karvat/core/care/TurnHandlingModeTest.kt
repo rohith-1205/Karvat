@@ -59,10 +59,10 @@ class TurnHandlingModeTest {
         val engine = CareEngine(clock, demoPlan, turnConfirmationMode = TurnConfirmationMode.ASK_CAREGIVER)
         engine.start(Posture.SUPINE)
 
-        val quorumWarmupMs = (CareConfig.DEBOUNCE_QUORUM - 1) * 1_000L
-        clock.advance(20_000L)
+        val quorumWarmupMs = (CareConfig.DEBOUNCE_BURST_QUORUM - 1) * 1_000L
+        clock.advance(5_000L)
         val originalDueAt = engine.state.value.dueAt
-        feed(engine, clock, Posture.LEFT_SIDE, durationMs = quorumWarmupMs + CareConfig.HOLD_MS_DEMO)
+        feed(engine, clock, Posture.LEFT_SIDE, durationMs = quorumWarmupMs + CareConfig.TURN_HOLD_MS_DEMO)
 
         val changed = engine.state.value
         assertEquals(CareStateType.CHANGE_DETECTED, changed.type)
@@ -71,38 +71,27 @@ class TurnHandlingModeTest {
         assertEquals(originalDueAt, changed.dueAt) // Ask mode does NOT reset clock
 
         // Reject returns segment back to SUPINE with original start time (10_000L).
-        // Total elapsed is 20s + 13s + 5s = 38s > 30s DEMO_INTERVAL, so state is DUE.
-        clock.advance(5_000L)
+        clock.advance(2_000L)
         engine.reject()
         val afterReject = engine.state.value
-        assertEquals(CareStateType.DUE, afterReject.type)
+        assertEquals(CareStateType.MONITORING, afterReject.type)
         assertEquals(Posture.SUPINE, afterReject.activeSegmentPosture)
         assertEquals(10_000L, afterReject.activeSegmentStartedAt)
         assertEquals(originalDueAt, afterReject.dueAt)
     }
 
     @Test
-    fun `automatic mode resets clock only at 2x hold time with high confidence and logs AUTO_DETECTED`() {
+    fun `automatic mode resets clock at Stage 2 hold with high confidence and logs AUTO_DETECTED`() {
         val clock = FakeClock(start = 1_000L)
         val engine = CareEngine(clock, demoPlan, turnConfirmationMode = TurnConfirmationMode.AUTOMATIC)
         val emitted = mutableListOf<CareEvent>()
         engine.start(Posture.SUPINE)
-        val originalDueAt = engine.state.value.dueAt
 
-        // At 1x hold time, enters CHANGE_DETECTED and restarts segment, but does NOT reset clock yet.
-        val quorumWarmupMs = (CareConfig.DEBOUNCE_QUORUM - 1) * 1_000L
-        clock.advance(15_000L)
-        feed(engine, clock, Posture.LEFT_SIDE, durationMs = quorumWarmupMs + CareConfig.HOLD_MS_DEMO, confidence = 0.90f)
-        assertEquals(CareStateType.CHANGE_DETECTED, engine.state.value.type)
-        assertEquals(Posture.LEFT_SIDE, engine.state.value.activeSegmentPosture)
-        assertEquals(0L, engine.state.value.timeInPositionMs)
-        assertEquals(originalDueAt, engine.state.value.dueAt)
-        assertFalse(engine.state.value.isAutoTurnPendingConfirm)
-
-        // Continuing to 2x hold time with confidence 0.90 triggers automatic clock reset.
+        // Stage 2 hold (4 s) + quorum (2 s at 1 s cadence) with confidence 0.90 triggers automatic reset immediately.
+        val quorumWarmupMs = (CareConfig.DEBOUNCE_BURST_QUORUM - 1) * 1_000L
         val beforeReset = clock.now()
-        clock.advance(1_000L)
-        feed(engine, clock, Posture.LEFT_SIDE, durationMs = CareConfig.HOLD_MS_DEMO, confidence = 0.90f, eventsOut = emitted)
+        clock.advance(5_000L)
+        feed(engine, clock, Posture.LEFT_SIDE, durationMs = quorumWarmupMs + CareConfig.TURN_HOLD_MS_DEMO, confidence = 0.90f, eventsOut = emitted)
         val afterAuto = engine.state.value
         assertEquals(CareStateType.CHANGE_DETECTED, afterAuto.type)
         assertTrue(afterAuto.isAutoTurnPendingConfirm)
@@ -151,10 +140,9 @@ class TurnHandlingModeTest {
         val savedDueAt = engine.state.value.dueAt
         val savedLastConfirmedAt = engine.state.value.lastConfirmedAt
 
-        // Feed confident LEFT_SIDE until 1 s before auto-reset to capture the exact alertLevel
-        // right before the automatic reset fires (alerts escalate 1 -> 2 -> 3 while DUE).
-        val quorumWarmupMs = (CareConfig.DEBOUNCE_QUORUM - 1) * 1_000L
-        feed(engine, clock, Posture.LEFT_SIDE, durationMs = quorumWarmupMs + 2 * CareConfig.HOLD_MS_DEMO - 1_000L, confidence = 0.95f)
+        // Feed confident LEFT_SIDE until 1 s before Stage 2 hold completes to capture alertLevel.
+        val quorumWarmupMs = (CareConfig.DEBOUNCE_BURST_QUORUM - 1) * 1_000L
+        feed(engine, clock, Posture.LEFT_SIDE, durationMs = quorumWarmupMs + CareConfig.TURN_HOLD_MS_DEMO - 1_000L, confidence = 0.95f)
         val alertLevelBeforeAuto = engine.state.value.alertLevel
         assertTrue(alertLevelBeforeAuto >= 1)
         clock.advance(1_000L)
@@ -181,9 +169,9 @@ class TurnHandlingModeTest {
         val engine = CareEngine(clock, demoPlan, turnConfirmationMode = TurnConfirmationMode.AUTOMATIC)
         engine.start(Posture.SUPINE)
 
-        val quorumWarmupMs = (CareConfig.DEBOUNCE_QUORUM - 1) * 1_000L
+        val quorumWarmupMs = (CareConfig.DEBOUNCE_BURST_QUORUM - 1) * 1_000L
         clock.advance(5_000L)
-        feed(engine, clock, Posture.LEFT_SIDE, durationMs = quorumWarmupMs + 2 * CareConfig.HOLD_MS_DEMO, confidence = 0.95f)
+        feed(engine, clock, Posture.LEFT_SIDE, durationMs = quorumWarmupMs + CareConfig.TURN_HOLD_MS_DEMO, confidence = 0.95f)
         val autoLastConfirmedAt = engine.state.value.lastConfirmedAt
         assertTrue(engine.state.value.isAutoTurnPendingConfirm)
 

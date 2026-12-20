@@ -28,7 +28,8 @@ data class PostureEvaluation(
     val nearestRefName: String? = null,
     val distSupineDeg: Float? = null,
     val distLeftDeg: Float? = null,
-    val distRightDeg: Float? = null
+    val distRightDeg: Float? = null,
+    val movementSuspected: Boolean = false
 )
 
 /**
@@ -187,6 +188,20 @@ class PosturePipeline(
                 rightRollRefDeg = config.rightRollRefDeg
             )
             val suggestedSide = if (stabilized.posture.isValid) stabilized.suggestedSide else null
+            val rawRoll = features.takeIf { it.hasRoll }?.rollDeg
+            val medoid = stabilized.medoidRollDeg
+            val rollDiff = if (rawRoll != null && medoid != null) {
+                RollReferenceClassifier.circularDistanceDeg(rawRoll, medoid)
+            } else {
+                0f
+            }
+            val std = stabilized.circularStdDeg ?: 0f
+            val classDiffers = rawFinalPosture.isValid &&
+                stabilized.posture.isValid &&
+                rawFinalPosture != stabilized.posture
+            val movementSuspected = rollDiff >= PostureConfig.MOVEMENT_ROLL_DIFF_DEG ||
+                std > PostureConfig.MOVEMENT_STD_DEG ||
+                classDiffers
             return PostureEvaluation(
                 observation = observation(
                     frame = frame,
@@ -199,9 +214,9 @@ class PosturePipeline(
                 pickedPose = picked,
                 pickedPoseIndex = pickedIndex,
                 rawPosture = rawFinalPosture,
-                rawRollDeg = features.takeIf { it.hasRoll }?.rollDeg,
+                rawRollDeg = rawRoll,
                 smoothedPosture = stabilized.posture,
-                medoidRollDeg = stabilized.medoidRollDeg,
+                medoidRollDeg = medoid,
                 circularStdDeg = stabilized.circularStdDeg,
                 bufferSize = stabilized.bufferSize,
                 consecutiveInvalid = stabilized.consecutiveInvalid,
@@ -212,7 +227,8 @@ class PosturePipeline(
                 nearestRefName = stabilized.nearestRefName,
                 distSupineDeg = stabilized.distSupineDeg,
                 distLeftDeg = stabilized.distLeftDeg,
-                distRightDeg = stabilized.distRightDeg
+                distRightDeg = stabilized.distRightDeg,
+                movementSuspected = movementSuspected
             )
         }
 

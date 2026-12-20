@@ -48,9 +48,9 @@ class CareEngine(
     )
 
     private val debouncer = Debouncer(
-        n = CareConfig.DEBOUNCE_WINDOW,
-        k = CareConfig.DEBOUNCE_QUORUM,
-        holdMs = if (plan.demoMode) CareConfig.HOLD_MS_DEMO else CareConfig.HOLD_MS_CARE
+        n = CareConfig.DEBOUNCE_BURST_WINDOW,
+        k = CareConfig.DEBOUNCE_BURST_QUORUM,
+        holdMs = if (plan.demoMode) CareConfig.TURN_HOLD_MS_DEMO else CareConfig.TURN_HOLD_MS_CARE
     )
 
     private val unclearTracker = UnclearTracker(
@@ -197,6 +197,8 @@ class CareEngine(
                             observation = o
                         )
                     }
+                } else {
+                    updateTurnSeenStage(o, current)
                 }
             }
 
@@ -204,12 +206,16 @@ class CareEngine(
             CareStateType.DUE -> {
                 val stablePosture = debouncer.offer(o)
                 val signal = unclearTracker.offer(o, stablePosture)
-                if (signal == UnclearSignal.VIEW_LOST) {
+                // Do not let a brief burst of UNCLEAR frames mid-turn trigger VIEW_LOST;
+                // UnclearTracker enforces the full time limit separately.
+                if (signal == UnclearSignal.VIEW_LOST && current.turnStage != TurnStage.TURN_SEEN) {
                     preViewLostStateType = current.type
                     _state.value = current.copy(
                         type = CareStateType.VIEW_LOST,
                         timeInPositionMs = segmentTracker.timeInPosition(o.timeMs),
-                        viewLostReason = null
+                        viewLostReason = null,
+                        turnStage = TurnStage.WATCHING,
+                        seenPosture = null
                     )
                     emitEvent(CareEvent.ViewLost(o.timeMs))
                     return
@@ -224,6 +230,8 @@ class CareEngine(
                         suggestedSide = resolvedSuggestedSide(stablePosture, o.suggestedSide),
                         observation = o
                     )
+                } else {
+                    updateTurnSeenStage(o, current)
                 }
             }
 
@@ -680,7 +688,10 @@ class CareEngine(
                 viewLostReason = null,
                 activeSegmentPosture = detected,
                 activeSegmentStartedAt = atMs,
-                isAutoTurnPendingConfirm = true
+                isAutoTurnPendingConfirm = true,
+                turnStage = TurnStage.TURN_COUNTED,
+                seenPosture = null,
+                turnCancelledPosture = null
             )
             emitEvent(
                 CareEvent.ChangeDetected(
@@ -714,7 +725,10 @@ class CareEngine(
                 viewLostReason = null,
                 activeSegmentPosture = detected,
                 activeSegmentStartedAt = atMs,
-                isAutoTurnPendingConfirm = false
+                isAutoTurnPendingConfirm = false,
+                turnStage = TurnStage.TURN_COUNTED,
+                seenPosture = null,
+                turnCancelledPosture = null
             )
             emitEvent(
                 CareEvent.ChangeDetected(
@@ -731,6 +745,32 @@ class CareEngine(
         }
     }
 
+    private fun updateTurnSeenStage(o: PostureObservation, current: CareState) {
+        val candidate = debouncer.currentCandidate()
+        if (candidate != null &&
+            candidate.isValid &&
+            candidate != current.currentPosture &&
+            o.confidence >= CareConfig.TURN_SEEN_MIN_CONFIDENCE &&
+            !shouldSuppressChange(o.timeMs, candidate)
+        ) {
+            if (current.turnStage != TurnStage.TURN_SEEN || current.seenPosture != candidate) {
+                _state.value = current.copy(
+                    turnStage = TurnStage.TURN_SEEN,
+                    seenPosture = candidate,
+                    turnCancelledPosture = null
+                )
+                emitEvent(CareEvent.TurnSeen(to = candidate, at = o.timeMs))
+            }
+        } else if (current.turnStage == TurnStage.TURN_SEEN && candidate == current.currentPosture) {
+            _state.value = current.copy(
+                turnStage = TurnStage.TURN_CANCELLED,
+                seenPosture = null,
+                turnCancelledPosture = current.currentPosture
+            )
+            emitEvent(CareEvent.TurnCancelled(backTo = current.currentPosture, at = o.timeMs))
+        }
+    }
+
     private fun canAutoConfirm(
         observation: PostureObservation,
         candidate: Posture,
@@ -739,9 +779,7 @@ class CareEngine(
         if (turnConfirmationMode != TurnConfirmationMode.AUTOMATIC) return false
         if (!observation.posture.isValid || !candidate.isValid) return false
         if (candidate == lastConfirmedPosture) return false
-        if (observation.confidence < CareConfig.AUTO_CONFIRM_CONFIDENCE) return false
-        val requiredHoldMs = holdMs() * CareConfig.AUTO_CONFIRM_HOLD_MULTIPLIER
-        return debouncer.candidateDurationMs(observation.timeMs) >= requiredHoldMs
+        return observation.confidence >= CareConfig.AUTO_CONFIRM_CONFIDENCE
     }
 
     private fun applyAutoResetForPendingChange(detected: Posture, atMs: Long) {
@@ -972,7 +1010,7 @@ class CareEngine(
     private fun graceMs(): Long =
         if (plan.demoMode) CareConfig.GRACE_DEMO_MS else plan.graceMin * CareConfig.MS_PER_MINUTE
     private fun holdMs(): Long =
-        if (plan.demoMode) CareConfig.HOLD_MS_DEMO else CareConfig.HOLD_MS_CARE
+        if (plan.demoMode) CareConfig.TURN_HOLD_MS_DEMO else CareConfig.TURN_HOLD_MS_CARE
     private fun suppressDurationMs(): Long =
         if (plan.demoMode) CareConfig.SUPPRESS_SAME_POSTURE_DEMO_MS else CareConfig.SUPPRESS_SAME_POSTURE_CARE_MS
     private fun confirmTimeoutMs(): Long =

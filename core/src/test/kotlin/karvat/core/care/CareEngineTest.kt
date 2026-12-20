@@ -127,8 +127,8 @@ class CareEngineTest {
         val job = collectEvents(engine, events)
 
         engine.start(Posture.SUPINE)
-        // 9 seconds is shorter than HOLD_MS_DEMO (10 s) once quorum is met at t=4s.
-        engine.feed(clock, Posture.LEFT_SIDE, seconds = 9, everyMs = 1_000L)
+        // 5 seconds is shorter than quorum (2 s at 1 s cadence) + TURN_HOLD_MS_DEMO (4 s).
+        engine.feed(clock, Posture.LEFT_SIDE, seconds = 5, everyMs = 1_000L)
         engine.feed(clock, Posture.SUPINE, seconds = 5, everyMs = 1_000L)
 
         assertEquals(CareStateType.MONITORING, engine.state.value.type)

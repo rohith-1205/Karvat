@@ -18,6 +18,7 @@ import karvat.core.posture.CameraConfig
 import karvat.core.posture.DisplayPostureSnapshot
 import karvat.core.posture.DisplayPostureTracker
 import karvat.core.posture.PostureClassifier
+import karvat.core.posture.PostureConfig
 import karvat.core.posture.PostureEvaluation
 import karvat.core.posture.PosturePipeline
 import karvat.core.posture.RuleClassifier
@@ -126,6 +127,12 @@ class CameraPostureSource(
 
     private val _displayPosture = MutableStateFlow<DisplayPostureSnapshot?>(null)
     val displayPosture: StateFlow<DisplayPostureSnapshot?> = _displayPosture.asStateFlow()
+
+    private val _burstActive = MutableStateFlow(false)
+    val burstActive: StateFlow<Boolean> = _burstActive.asStateFlow()
+
+    @Volatile
+    private var burstUntilMs: Long = 0L
 
     @Volatile
     private var latestConfig: CameraConfig = CameraConfig()
@@ -324,6 +331,7 @@ class CameraPostureSource(
             _backend.value = frame.backend
             val effectiveConfig = latestConfig.copy(reportLeftRight = policyReportLeftRight)
             val evaluation = pipeline.evaluate(frame, effectiveConfig)
+            updateBurstSampling(evaluation.movementSuspected, frame.timeMs)
             _latestFrame.value = frame
             _latestPickedPoseIndex.value = evaluation.pickedPoseIndex
             _latestEvaluation.value = evaluation
@@ -397,8 +405,27 @@ class CameraPostureSource(
         ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
 
+    private fun updateBurstSampling(movementSuspected: Boolean, monotonicTimeMs: Long) {
+        if (movementSuspected) {
+            burstUntilMs = maxOf(burstUntilMs, monotonicTimeMs + PostureConfig.BURST_DURATION_MS)
+            if (!_burstActive.value) {
+                _burstActive.value = true
+                applyEffectiveSampleInterval()
+            }
+        } else if (_burstActive.value && monotonicTimeMs >= burstUntilMs) {
+            _burstActive.value = false
+            applyEffectiveSampleInterval()
+        }
+    }
+
     private fun effectiveSampleIntervalMs(): Long {
-        val base = if (demoMode) Config.SAMPLE_MS_DEMO else Config.SAMPLE_MS_CARE
+        val base = if (_burstActive.value) {
+            PostureConfig.FAST_SAMPLE_MS
+        } else if (demoMode) {
+            Config.SAMPLE_MS_DEMO
+        } else {
+            Config.SAMPLE_MS_CARE
+        }
         return base * thermalMultiplier
     }
 

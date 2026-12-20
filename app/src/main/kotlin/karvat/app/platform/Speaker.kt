@@ -182,7 +182,9 @@ class Speaker(context: Context) {
 
             is CareEvent.ViewRestored,
             is CareEvent.Paused,
-            is CareEvent.Resumed -> Unit
+            is CareEvent.Resumed,
+            is CareEvent.TurnSeen,
+            is CareEvent.TurnCancelled -> Unit
         }
     }
 

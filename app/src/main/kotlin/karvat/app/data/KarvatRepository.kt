@@ -300,6 +300,10 @@ class KarvatRepository(private val db: KarvatDb) {
                     )
                 )
             }
+
+            // Stage 1 preview and cancellation never write history rows.
+            is CareEvent.TurnSeen,
+            is CareEvent.TurnCancelled -> Unit
         }
     }
 

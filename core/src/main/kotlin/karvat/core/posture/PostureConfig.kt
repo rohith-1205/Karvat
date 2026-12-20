@@ -146,4 +146,25 @@ object PostureConfig {
 
     /** Maximum circular std-dev (deg) allowed when recording a side reference in Step 4. */
     const val CALIBRATION_SIDE_MAX_STD_DEG = 15f
+
+    /** Fast sampling interval (ms) used temporarily whenever movement is suspected. */
+    const val FAST_SAMPLE_MS = 500L
+
+    /** Duration (ms) burst sampling remains active after the last movement signal. */
+    const val BURST_DURATION_MS = 20_000L
+
+    /** Raw-vs-medoid circular roll difference (deg) that triggers burst sampling. */
+    const val MOVEMENT_ROLL_DIFF_DEG = 25f
+
+    /** Circular std-dev (deg) above which burst sampling is triggered. */
+    const val MOVEMENT_STD_DEG = 20f
+
+    /** Consecutive agreeing valid samples needed to re-anchor the stabilizer buffer on a real turn. */
+    const val REANCHOR_MIN_SAMPLES = 3
+
+    /** Maximum circular std-dev (deg) of the last 3 rolls to allow fast re-anchoring. */
+    const val REANCHOR_MAX_STD_DEG = 12f
+
+    /** Minimum jump (deg) between the last 3 rolls' medoid and the full buffer medoid to re-anchor. */
+    const val REANCHOR_MIN_JUMP_DEG = 40f
 }

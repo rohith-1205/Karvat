@@ -226,6 +226,23 @@ class MonitorViewModel(
             }
         }
         viewModelScope.launch {
+            cameraSource.burstActive.collect { active ->
+                val sid = activeSessionId ?: return@collect
+                if (_sourceMode.value == InputSourceMode.CAMERA) {
+                    val sampleMs = cameraSource.currentSampleIntervalMs()
+                    perfMonitor.updateRuntimeConfig(
+                        backend = cameraSource.backend.value,
+                        sampleMs = sampleMs,
+                        thermalBanner = perfMonitor.snapshot.value.thermalBanner
+                    )
+                    repository.insertPerfSample(
+                        perfMonitor.captureSampleEntity(sid, clock.now())
+                            .copy(patientId = currentPatientId ?: LEGACY_PATIENT_ID)
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
             cameraSource.runtimeNotice.collect { (kind, message) ->
                 handleCameraRuntimeNotice(kind, message)
             }
@@ -850,7 +867,9 @@ class MonitorViewModel(
             is CareEvent.Snoozed,
             is CareEvent.ViewRestored,
             is CareEvent.Paused,
-            is CareEvent.Resumed -> Unit
+            is CareEvent.Resumed,
+            is CareEvent.TurnSeen,
+            is CareEvent.TurnCancelled -> Unit
         }
 
         val nextSuggested = suggestedNextPosture(stateSnapshot.currentPosture, _rotationOrder.value)

@@ -99,6 +99,7 @@ import karvat.core.care.CareEvent
 import karvat.core.care.CareState
 import karvat.core.care.CareStateType
 import karvat.core.care.Evidence
+import karvat.core.care.TurnStage
 import karvat.core.model.PoseFrame
 import karvat.core.model.Posture
 import karvat.core.model.PostureObservation
@@ -1104,11 +1105,45 @@ private fun PostureStatusCard(
 
             if (!isViewLost) {
                 val activeSegPosture = careState.activeSegmentPosture
+                val segTotalSec = (careState.timeInPositionMs.coerceAtLeast(0L)) / 1_000L
+                val segTimeText = String.format(Locale.US, "%02d:%02d", segTotalSec / 60L, segTotalSec % 60L)
+                val (stageText, stageColor) = when (careState.turnStage) {
+                    TurnStage.TURN_SEEN -> {
+                        val target = careState.seenPosture ?: activeSegPosture
+                        "Turning… ${postureDisplayLabel(target)} seen" to AmberAccent
+                    }
+                    TurnStage.TURN_COUNTED -> {
+                        "Turn counted · ${postureDisplayLabel(activeSegPosture)} · $segTimeText" to Mint
+                    }
+                    TurnStage.TURN_CANCELLED -> {
+                        val back = careState.turnCancelledPosture ?: careState.currentPosture
+                        "Turn cancelled — back on ${postureDisplayLabel(back)}" to PostureGrey
+                    }
+                    TurnStage.WATCHING -> {
+                        if (careState.type != CareStateType.SETUP && activeSegPosture.isValid) {
+                            "Watching · ${postureDisplayLabel(activeSegPosture)}" to postureColor(activeSegPosture)
+                        } else {
+                            "Watching" to TextSecondary
+                        }
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = stageColor.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, stageColor.copy(alpha = 0.7f)),
+                    modifier = Modifier.heightIn(min = 34.dp)
+                ) {
+                    Text(
+                        text = stageText,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        color = stageColor,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 if (careState.type != CareStateType.SETUP && activeSegPosture.isValid) {
-                    val segTotalSec = (careState.timeInPositionMs.coerceAtLeast(0L)) / 1_000L
-                    val segMm = segTotalSec / 60L
-                    val segSs = segTotalSec % 60L
-                    val segTimeText = String.format(Locale.US, "%02d:%02d", segMm, segSs)
                     Text(
                         text = "Now: ${postureDisplayLabel(activeSegPosture)} · $segTimeText",
                         style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),

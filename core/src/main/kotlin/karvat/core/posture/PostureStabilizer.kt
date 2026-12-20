@@ -142,6 +142,29 @@ class PostureStabilizer(
             }
             buffer.addLast(RollSample(CircularStats.normalizeAngleDeg(rollDeg), monotonicTimeMs))
 
+            // Fast re-anchor: if the last 3 valid rolls agree tightly (std <= 12°) and jumped
+            // >= 40° from the older buffer samples, drop the old samples so a real turn registers
+            // in 3 frames instead of waiting for the full buffer to turn over.
+            if (buffer.size > PostureConfig.REANCHOR_MIN_SAMPLES) {
+                val allSamples = buffer.toList()
+                val olderAngles = allSamples.dropLast(PostureConfig.REANCHOR_MIN_SAMPLES).map { it.rollDeg }
+                val olderMedoid = CircularStats.circularMedoidDeg(olderAngles)
+                val tailSamples = allSamples.takeLast(PostureConfig.REANCHOR_MIN_SAMPLES)
+                val tailAngles = tailSamples.map { it.rollDeg }
+                val tailMedoid = CircularStats.circularMedoidDeg(tailAngles)
+                val tailStd = CircularStats.circularStdDevDeg(tailAngles)
+                if (olderMedoid != null &&
+                    tailMedoid != null &&
+                    tailStd != null &&
+                    tailStd <= PostureConfig.REANCHOR_MAX_STD_DEG &&
+                    RollReferenceClassifier.circularDistanceDeg(tailMedoid, olderMedoid) >=
+                    PostureConfig.REANCHOR_MIN_JUMP_DEG
+                ) {
+                    buffer.clear()
+                    buffer.addAll(tailSamples)
+                }
+            }
+
             val angles = buffer.map { it.rollDeg }
             val medoid = CircularStats.circularMedoidDeg(angles)
             val stdDeg = CircularStats.circularStdDevDeg(angles)

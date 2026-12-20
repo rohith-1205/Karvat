@@ -71,6 +71,21 @@ object CareConfig {
     /** Minimum observation confidence required for Automatic mode to reset the clock (0.85). */
     const val AUTO_CONFIRM_CONFIDENCE = 0.85f
 
-    /** Stable hold multiplier required before Automatic mode resets the clock (2x hold time). */
-    const val AUTO_CONFIRM_HOLD_MULTIPLIER = 2L
+    /** Legacy multiplier retained for compatibility; Automatic mode now resets at Stage 2 hold. */
+    const val AUTO_CONFIRM_HOLD_MULTIPLIER = 1L
+
+    /** Two-stage turn hold (Stage 2) required before counting a turn in demo mode (4 s). */
+    const val TURN_HOLD_MS_DEMO = 4_000L
+
+    /** Two-stage turn hold (Stage 2) required before counting a turn in care mode (15 s). */
+    const val TURN_HOLD_MS_CARE = 15_000L
+
+    /** Minimum confidence required to show Stage 1 "Turning… <side> seen" immediately (0.75). */
+    const val TURN_SEEN_MIN_CONFIDENCE = 0.75f
+
+    /** Faster debouncer sliding window used during two-stage burst turn detection. */
+    const val DEBOUNCE_BURST_WINDOW = 4
+
+    /** Faster debouncer quorum (3 of 4 valid observations) to surface TURN_SEEN quickly. */
+    const val DEBOUNCE_BURST_QUORUM = 3
 }
