@@ -43,7 +43,7 @@ class PosturePipeline(
         stabilizer.onTrackingLost()
     }
 
-    /** Clears stabilizer state because tracking was lost (NO_PERSON, camera lost, VIEW_LOST). */
+    /** Clears stabilizer state because tracking was lost (camera lost, unbind, VIEW_LOST). */
     fun onTrackingLost() {
         stabilizer.onTrackingLost()
     }
@@ -51,6 +51,11 @@ class PosturePipeline(
     /** Clears stabilizer state directly after any calibration action (capture, check, swap, bed-box save). */
     fun onCalibrationChanged() {
         stabilizer.onCalibrationChanged()
+    }
+
+    /** Updates stabilizer stale timeout to match the active effective sample interval. */
+    fun setSampleIntervalMs(sampleIntervalMs: Long) {
+        stabilizer.setSampleIntervalMs(sampleIntervalMs)
     }
 
     /** Produces a single deterministic [PostureObservation] from [frame] using [config]. */
@@ -66,15 +71,21 @@ class PosturePipeline(
             lastPatientHipMid = lastPatientHipMid
         )
         if (pickedIndex == null) {
-            stabilizer.onTrackingLost()
+            // A single NO_PERSON frame behaves like any invalid frame: keep the buffer for 1–2
+            // frames and clear only after 3 consecutive invalid/NO_PERSON frames or stale timeout.
+            val stab = stabilizer.recordInvalidFrame(frame.timeMs, "No person in bed", Quality.NO_PERSON)
             return PostureEvaluation(
                 observation = observation(frame, Posture.NO_PERSON, 0f, Quality.NO_PERSON),
                 features = null,
                 pickedPose = null,
                 pickedPoseIndex = null,
                 rawPosture = Posture.NO_PERSON,
-                smoothedPosture = Posture.NO_PERSON,
-                unclearReason = "No person in bed"
+                smoothedPosture = stab.posture,
+                medoidRollDeg = stab.medoidRollDeg,
+                circularStdDeg = stab.circularStdDeg,
+                bufferSize = stab.bufferSize,
+                consecutiveInvalid = stab.consecutiveInvalid,
+                unclearReason = stab.reason
             )
         }
         val picked = frame.poses[pickedIndex]

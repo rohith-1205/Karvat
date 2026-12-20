@@ -36,8 +36,17 @@ data class DisplayPostureSnapshot(
  */
 class DisplayPostureTracker(
     private val maxHoldInvalidFrames: Int = PostureConfig.STABILIZER_MAX_CONSECUTIVE_INVALID - 1,
-    private val maxStaleMs: Long = PostureConfig.STABILIZER_MAX_STALE_MS
+    @Volatile private var maxStaleMs: Long = PostureConfig.STABILIZER_MAX_STALE_MS
 ) {
+    /**
+     * Scales the display-hold stale timeout with the active effective sample interval (including
+     * thermal throttling). Care mode samples every 5 s, so a fixed 5 s window drops held labels
+     * on the very first brief invalid frame.
+     */
+    fun setSampleIntervalMs(sampleIntervalMs: Long) {
+        maxStaleMs = PostureConfig.staleTimeoutMsFor(sampleIntervalMs)
+    }
+
     private var lastValidPosture: Posture? = null
     private var lastValidMonotonicMs: Long? = null
     private var consecutiveInvalid = 0

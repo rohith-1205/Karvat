@@ -151,7 +151,9 @@ class CameraPostureSource(
 
     /** Updates the active classifier and whether left/right side disambiguation is enabled. */
     fun setModelSelection(classifier: PostureClassifier, reportLeftRight: Boolean) {
-        pipeline = PosturePipeline(classifier)
+        val nextPipeline = PosturePipeline(classifier)
+        nextPipeline.setSampleIntervalMs(effectiveSampleIntervalMs())
+        pipeline = nextPipeline
         policyReportLeftRight = reportLeftRight
     }
 
@@ -401,7 +403,10 @@ class CameraPostureSource(
     }
 
     private fun applyEffectiveSampleInterval() {
-        cameraController.setSampleIntervalMs(effectiveSampleIntervalMs())
+        val effectiveMs = effectiveSampleIntervalMs()
+        cameraController.setSampleIntervalMs(effectiveMs)
+        pipeline.setSampleIntervalMs(effectiveMs)
+        displayTracker.setSampleIntervalMs(effectiveMs)
     }
 
     private companion object {

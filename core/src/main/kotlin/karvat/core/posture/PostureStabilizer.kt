@@ -41,10 +41,20 @@ class PostureStabilizer(
     private val maxBufferSize: Int = PostureConfig.STABILIZER_BUFFER_SIZE,
     private val minSamples: Int = PostureConfig.STABILIZER_MIN_SAMPLES,
     private val maxConsecutiveInvalid: Int = PostureConfig.STABILIZER_MAX_CONSECUTIVE_INVALID,
-    private val maxStaleMs: Long = PostureConfig.STABILIZER_MAX_STALE_MS,
+    private var maxStaleMs: Long = PostureConfig.STABILIZER_MAX_STALE_MS,
     private val maxCircularStdDeg: Float = PostureConfig.STABILIZER_MAX_CIRCULAR_STD_DEG,
     private val minCoreVis3d: Float = PostureConfig.MIN_CORE_VIS_3D
 ) {
+    /**
+     * Scales the stale timeout with the active effective sample interval (including thermal
+     * throttling). Care mode samples every 5 s (and warm devices every 10 s), so a fixed 5 s
+     * timeout would wipe the buffer on every frame under normal scheduling jitter.
+     */
+    fun setSampleIntervalMs(sampleIntervalMs: Long) {
+        synchronized(lock) {
+            maxStaleMs = PostureConfig.staleTimeoutMsFor(sampleIntervalMs)
+        }
+    }
     private enum class StableClass {
         SUPINE,
         LEFT_SIDE,

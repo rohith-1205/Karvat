@@ -3,6 +3,8 @@ package karvat.core.posture
 import karvat.core.care.CareEngine
 import karvat.core.care.CareStateType
 import karvat.core.model.CarePlan
+import karvat.core.model.Landmark
+import karvat.core.model.PoseFrame
 import karvat.core.model.Posture
 import karvat.core.model.PostureObservation
 import karvat.core.model.Quality
@@ -267,5 +269,112 @@ class PostureStabilityTest {
         val accepted = steadyCheck.evaluate(nowMonotonicMs = 3_000L)
         assertTrue(accepted.accepted)
         assertEquals(1, accepted.suggestedSideSign)
+    }
+
+    @Test
+    fun `care-mode cadence 5050 ms settles to SUPINE and SIDE after 3 frames`() {
+        val stabilizer = PostureStabilizer()
+        stabilizer.setSampleIntervalMs(5_000L)
+
+        val r1 = stabilizer.update3d(0f, 0.90f, 1_000L, sideSign = 1, reportLeftRight = false, hasSupineRef = true)
+        assertEquals(PostureStabilizer.REASON_SETTLING, r1.reason)
+        val r2 = stabilizer.update3d(2f, 0.90f, 6_050L, sideSign = 1, reportLeftRight = false, hasSupineRef = true)
+        assertEquals(PostureStabilizer.REASON_SETTLING, r2.reason)
+        val r3 = stabilizer.update3d(1f, 0.90f, 11_100L, sideSign = 1, reportLeftRight = false, hasSupineRef = true)
+        assertEquals(Posture.SUPINE, r3.posture)
+        assertNull(r3.reason)
+        assertEquals(3, r3.bufferSize)
+
+        stabilizer.onCalibrationChanged()
+        val s1 = stabilizer.update3d(88f, 0.90f, 20_000L, sideSign = 1, reportLeftRight = false, hasSupineRef = true)
+        assertEquals(PostureStabilizer.REASON_SETTLING, s1.reason)
+        stabilizer.update3d(90f, 0.90f, 25_050L, sideSign = 1, reportLeftRight = false, hasSupineRef = true)
+        val s3 = stabilizer.update3d(89f, 0.90f, 30_100L, sideSign = 1, reportLeftRight = false, hasSupineRef = true)
+        assertEquals(Posture.SIDE, s3.posture)
+        assertNull(s3.reason)
+        assertEquals(3, s3.bufferSize)
+    }
+
+    @Test
+    fun `thermal cadence 10100 ms settles after 3 frames`() {
+        val stabilizer = PostureStabilizer()
+        stabilizer.setSampleIntervalMs(10_000L)
+
+        stabilizer.update3d(0f, 0.90f, 1_000L, sideSign = 1, reportLeftRight = false, hasSupineRef = true)
+        stabilizer.update3d(3f, 0.90f, 11_100L, sideSign = 1, reportLeftRight = false, hasSupineRef = true)
+        val r3 = stabilizer.update3d(2f, 0.90f, 21_200L, sideSign = 1, reportLeftRight = false, hasSupineRef = true)
+        assertEquals(Posture.SUPINE, r3.posture)
+        assertNull(r3.reason)
+        assertEquals(3, r3.bufferSize)
+    }
+
+    @Test
+    fun `single NO_PERSON keeps buffer and display label while 3 consecutive NO_PERSON clear both`() {
+        val pipeline = PosturePipeline()
+        pipeline.setSampleIntervalMs(5_000L)
+        val tracker = DisplayPostureTracker()
+        tracker.setSampleIntervalMs(5_000L)
+
+        val config = CameraConfig(
+            bedRoi = BedRoi(0.1f, 0.1f, 0.9f, 0.9f),
+            supineNormalRef = Vec3(0f, -1f, 0f),
+            reportLeftRight = false
+        )
+        val supineFrame = { tMs: Long ->
+            val pose = MutableList(PoseLandmarkIndex.TOTAL_LANDMARKS) { Landmark(0.5f, 0.5f, 0.95f) }
+            pose[PoseLandmarkIndex.LEFT_SHOULDER] = Landmark(0.35f, 0.35f, 0.95f)
+            pose[PoseLandmarkIndex.RIGHT_SHOULDER] = Landmark(0.65f, 0.35f, 0.95f)
+            pose[PoseLandmarkIndex.LEFT_HIP] = Landmark(0.40f, 0.70f, 0.95f)
+            pose[PoseLandmarkIndex.RIGHT_HIP] = Landmark(0.60f, 0.70f, 0.95f)
+
+            val world = MutableList(PoseLandmarkIndex.TOTAL_LANDMARKS) { Landmark(x = 0f, y = 0f, visibility = 0.95f, z = 0f, presence = 0.95f) }
+            world[PoseLandmarkIndex.LEFT_SHOULDER] = Landmark(x = -0.20f, y = 0f, visibility = 0.95f, z = 0f, presence = 0.95f)
+            world[PoseLandmarkIndex.RIGHT_SHOULDER] = Landmark(x = 0.20f, y = 0f, visibility = 0.95f, z = 0f, presence = 0.95f)
+            world[PoseLandmarkIndex.LEFT_HIP] = Landmark(x = -0.15f, y = 0f, visibility = 0.95f, z = 0.45f, presence = 0.95f)
+            world[PoseLandmarkIndex.RIGHT_HIP] = Landmark(x = 0.15f, y = 0f, visibility = 0.95f, z = 0.45f, presence = 0.95f)
+            PoseFrame(timeMs = tMs, poses = listOf(pose), worldPoses = listOf(world), inferenceMs = 15, backend = "CPU")
+        }
+        val emptyFrame = { tMs: Long ->
+            PoseFrame(timeMs = tMs, poses = emptyList(), worldPoses = emptyList(), inferenceMs = 10, backend = "CPU")
+        }
+
+        // Prime 3 steady SUPINE frames at care-mode cadence (5_050 ms).
+        var eval = pipeline.evaluate(supineFrame(1_000L), config)
+        tracker.update(eval.observation, CareStateType.MONITORING, Posture.SUPINE, eval.unclearReason, 1_000L)
+        eval = pipeline.evaluate(supineFrame(6_050L), config)
+        tracker.update(eval.observation, CareStateType.MONITORING, Posture.SUPINE, eval.unclearReason, 6_050L)
+        eval = pipeline.evaluate(supineFrame(11_100L), config)
+        val primedDisplay = tracker.update(eval.observation, CareStateType.MONITORING, Posture.SUPINE, eval.unclearReason, 11_100L)
+        assertEquals(Posture.SUPINE, eval.observation.posture)
+        assertEquals(3, eval.bufferSize)
+        assertEquals(Posture.SUPINE, primedDisplay.nowSeeingPosture)
+
+        // One NO_PERSON frame keeps stabilizer buffer and holds displayed label dimmed.
+        val oneEmpty = pipeline.evaluate(emptyFrame(16_150L), config)
+        val oneEmptyDisplay = tracker.update(oneEmpty.observation, CareStateType.MONITORING, Posture.SUPINE, oneEmpty.unclearReason, 16_150L)
+        assertEquals(Posture.NO_PERSON, oneEmpty.observation.posture)
+        assertEquals(3, oneEmpty.bufferSize)
+        assertEquals(1, oneEmpty.consecutiveInvalid)
+        assertEquals(Posture.SUPINE, oneEmptyDisplay.nowSeeingPosture)
+        assertTrue(oneEmptyDisplay.isDimmedLowConfidence)
+        assertTrue(oneEmptyDisplay.showLowConfidenceDot)
+
+        // Next valid frame immediately returns SUPINE (no re-settling).
+        val recovered = pipeline.evaluate(supineFrame(21_200L), config)
+        assertEquals(Posture.SUPINE, recovered.observation.posture)
+        assertEquals(4, recovered.bufferSize)
+        assertEquals(0, recovered.consecutiveInvalid)
+
+        // 3 consecutive NO_PERSON frames clear buffer and clear display label.
+        var emptyEval = pipeline.evaluate(emptyFrame(26_250L), config)
+        tracker.update(emptyEval.observation, CareStateType.MONITORING, Posture.SUPINE, emptyEval.unclearReason, 26_250L)
+        emptyEval = pipeline.evaluate(emptyFrame(31_300L), config)
+        tracker.update(emptyEval.observation, CareStateType.MONITORING, Posture.SUPINE, emptyEval.unclearReason, 31_300L)
+        emptyEval = pipeline.evaluate(emptyFrame(36_350L), config)
+        val clearedDisplay = tracker.update(emptyEval.observation, CareStateType.MONITORING, Posture.SUPINE, emptyEval.unclearReason, 36_350L)
+        assertEquals(0, emptyEval.bufferSize)
+        assertEquals(3, emptyEval.consecutiveInvalid)
+        assertEquals(Posture.UNCLEAR, clearedDisplay.nowSeeingPosture)
+        assertTrue(clearedDisplay.nowSeeingLabel.startsWith("Unclear —"))
     }
 }

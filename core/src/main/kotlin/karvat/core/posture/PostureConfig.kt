@@ -77,6 +77,13 @@ object PostureConfig {
     /** Monotonic milliseconds without a valid frame before clearing the buffer and marking stale (starting value — tune on real blanket clips). */
     const val STABILIZER_MAX_STALE_MS = 5_000L
 
+    /** Multiplier applied to the effective sample interval so care mode (5 s) and thermal throttling (10 s) do not trip stale timeout on normal jitter. */
+    const val STABILIZER_STALE_INTERVAL_MULTIPLIER = 2.5
+
+    /** Computes stale timeout scaled with the current effective sampling interval (including thermal multiplier). */
+    fun staleTimeoutMsFor(sampleIntervalMs: Long): Long =
+        maxOf(STABILIZER_MAX_STALE_MS, (sampleIntervalMs * STABILIZER_STALE_INTERVAL_MULTIPLIER).toLong())
+
     /** Maximum circular std-dev in degrees before treating roll as covered or unsteady (starting value — tune on real blanket clips). */
     const val STABILIZER_MAX_CIRCULAR_STD_DEG = 20f
 
