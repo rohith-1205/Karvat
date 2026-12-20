@@ -4,6 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import karvat.app.R
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -81,6 +85,10 @@ fun SettingsScreen(
     onSelectTurnConfirmationMode: (TurnConfirmationMode) -> Unit = {},
     muteNonCriticalProblemVoice: Boolean = false,
     onToggleMuteNonCriticalProblemVoice: (Boolean) -> Unit = {},
+    appLanguageTag: String = "en",
+    onSelectAppLanguage: (String) -> Unit = {},
+    onOpenGuide: () -> Unit = {},
+    onOpenHelp: () -> Unit = {},
     profiles: List<PatientProfile> = emptyList(),
     activePatientId: String? = null,
     onSwitchPatient: () -> Unit = {},
@@ -118,10 +126,75 @@ fun SettingsScreen(
             var confirmDeleteFinal by remember { mutableStateOf(false) }
 
             Text(
-                text = "Settings",
+                text = stringResource(R.string.action_settings),
                 style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onBackground
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.semantics { heading() }
             )
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_language_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Mint,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            "en" to stringResource(R.string.lang_english),
+                            "ta" to stringResource(R.string.lang_tamil),
+                            "hi" to stringResource(R.string.lang_hindi)
+                        ).forEach { (tag, label) ->
+                            val selected = appLanguageTag == tag
+                            Button(
+                                onClick = { onSelectAppLanguage(tag) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (selected) Mint else MaterialTheme.colorScheme.background,
+                                    contentColor = if (selected) DarkInk else MaterialTheme.colorScheme.onSurface
+                                )
+                            ) {
+                                Text(label, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenGuide,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_how_to_use),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenHelp,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) {
+                            Text(stringResource(R.string.action_help), maxLines = 1)
+                        }
+                    }
+                }
+            }
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -473,19 +546,35 @@ fun SettingsScreen(
                     if (voiceBanner != null) {
                         val isFatal = voiceBanner == "Voice unavailable on this phone"
                         val bannerColor = if (isFatal) CoralAlert else AmberAccent
+                        val ttsContext = LocalContext.current
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp),
                             color = bannerColor.copy(alpha = 0.2f),
                             border = BorderStroke(1.dp, bannerColor)
                         ) {
-                            Text(
-                                text = voiceBanner,
+                            Column(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = bannerColor,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = voiceBanner,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = bannerColor,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        try {
+                                            ttsContext.startActivity(Intent("com.android.settings.TTS_SETTINGS"))
+                                        } catch (_: Throwable) {
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                ) {
+                                    Text(stringResource(R.string.action_open_tts_settings))
+                                }
+                            }
                         }
                     }
                 }

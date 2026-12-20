@@ -47,7 +47,7 @@ data class VoiceAvailability(
             return "Voice unavailable on this phone"
         }
         if (selectedLanguage != VoiceLanguage.ENGLISH && !isAvailable(selectedLanguage)) {
-            return "${selectedLanguage.label} voice not installed — using English"
+            return "${selectedLanguage.label} voice not installed — speaking English"
         }
         return null
     }

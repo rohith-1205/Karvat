@@ -9,10 +9,10 @@ val SurfaceCard = Color(0xFF0F1626)
 val SurfaceElevated = Color(0xFF162036)
 val StrokeSubtle = Color(0xFF24304A)
 
-// Text hierarchy
+// Text hierarchy (verified >= 4.5:1 contrast against #070B14 / #0F1626 / #162036)
 val TextPrimary = Color(0xFFF8FAFC)
-val TextSecondary = Color(0xFFA5B4CB)
-val TextMuted = Color(0xFF64748B)
+val TextSecondary = Color(0xFFB4C3D9)
+val TextMuted = Color(0xFF94A6C0)
 
 // Primary, accent, semantic tokens
 val PrimaryStart = Color(0xFF2DD4BF)
@@ -28,7 +28,7 @@ val PostureTeal = Color(0xFF2DD4BF)   // Supine
 val PostureViolet = Color(0xFFA78BFA) // Left side
 val PosturePink = Color(0xFFF472B6)   // Right side
 val PostureSky = Color(0xFF38BDF8)    // Generic Side
-val PostureGrey = Color(0xFF64748B)   // No person / inactive
+val PostureGrey = Color(0xFF94A3B8)   // No person / inactive (>= 4.5:1 contrast)
 
 // Aliases kept so existing screens share the unified palette without churn.
 val DeepTeal = SurfaceCard

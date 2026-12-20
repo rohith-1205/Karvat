@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
@@ -29,8 +30,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import karvat.app.R
 import karvat.app.ui.theme.AmberAccent
 import karvat.app.ui.theme.DarkInk
 import karvat.app.ui.theme.Mint
@@ -61,7 +66,7 @@ fun ConsentScreen(
                     color = Mint
                 ) {
                     Text(
-                        text = "BEFORE YOU BEGIN",
+                        text = stringResource(R.string.consent_badge),
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelLarge,
                         color = DarkInk,
@@ -72,31 +77,32 @@ fun ConsentScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "Bedside turning companion",
+                    text = stringResource(R.string.consent_title),
                     style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.semantics { heading() }
                 )
 
                 Spacer(modifier = Modifier.height(20.dp))
 
                 ConsentInfoCard(
-                    title = "What Karvat does",
-                    body = "Karvat watches posture from the bedside phone to remind caregivers when a scheduled turn is due and asks you to confirm each turn."
+                    title = stringResource(R.string.consent_does_title),
+                    body = stringResource(R.string.consent_does_body)
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 ConsentInfoCard(
-                    title = "Not a medical device",
-                    body = "Karvat is an assistive reminder tool, not a medical device. It does not diagnose conditions or replace clinical care plans or caregiver judgement."
+                    title = stringResource(R.string.consent_not_medical_title),
+                    body = stringResource(R.string.consent_not_medical_body)
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 ConsentInfoCard(
-                    title = "On-device privacy only",
-                    body = "All camera processing runs strictly on this phone. No images or video are recorded, saved to disk, or uploaded anywhere."
+                    title = stringResource(R.string.consent_privacy_title),
+                    body = stringResource(R.string.consent_privacy_body)
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 ConsentInfoCard(
-                    title = "Patient consent required",
-                    body = "Continuous camera monitoring requires the consent of the patient or their authorised representative."
+                    title = stringResource(R.string.consent_required_title),
+                    body = stringResource(R.string.consent_required_body)
                 )
             }
 
@@ -125,7 +131,7 @@ fun ConsentScreen(
                             )
                         )
                         Text(
-                            text = "I have explained this to the patient or representative, obtained consent, and understand Karvat is not a medical device.",
+                            text = stringResource(R.string.consent_checkbox),
                             modifier = Modifier.padding(start = 8.dp),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface
@@ -140,14 +146,14 @@ fun ConsentScreen(
                     enabled = acknowledged,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(58.dp),
+                        .heightIn(min = 58.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = AmberAccent,
                         contentColor = DarkInk
                     )
                 ) {
                     Text(
-                        text = "I agree",
+                        text = stringResource(R.string.consent_agree),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -163,7 +169,9 @@ private fun ConsentInfoCard(
     body: String
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
@@ -173,7 +181,8 @@ private fun ConsentInfoCard(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 color = Mint,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() }
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(

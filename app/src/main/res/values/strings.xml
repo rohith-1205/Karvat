@@ -1,16 +1,171 @@
 <resources>
     <string name="app_name">Karvat</string>
 
+    <!-- Common actions -->
+    <string name="action_next">Next</string>
+    <string name="action_skip">Skip</string>
+    <string name="action_back">Back</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_open">Open</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_yes">Yes</string>
+    <string name="action_no">No</string>
+    <string name="action_yes_turned">Yes, turned</string>
+    <string name="action_allow">Allow</string>
+    <string name="action_not_now">Not now</string>
+    <string name="action_got_it">Got it</string>
+    <string name="action_settings">Settings</string>
+    <string name="action_history">History</string>
+    <string name="action_stats">Stats</string>
+    <string name="action_help">Help</string>
+    <string name="action_recalibrate">Recalibrate</string>
+    <string name="action_check_view">Check view</string>
+    <string name="action_view_fine_continue">View is fine, continue</string>
+    <string name="action_plug_in">Plug in charger</string>
+    <string name="action_cool_down">Cool down</string>
+    <string name="action_open_tts_settings">Open speech settings</string>
+    <string name="action_battery_settings">Battery settings</string>
+    <string name="action_app_details">App details</string>
+    <string name="action_how_to_use">How to use Karvat</string>
+
+    <!-- Language names (kept in native script so anyone can pick their language) -->
+    <string name="lang_choose_title">Choose your language</string>
+    <string name="lang_choose_subtitle">You can change this anytime in Settings.</string>
+    <string name="lang_english">English</string>
+    <string name="lang_tamil">தமிழ்</string>
+    <string name="lang_hindi">हिन्दी</string>
+
+    <!-- First-time guide (4 cards) -->
+    <string name="guide_card_1">Karvat reminds you when it\'s time to turn the patient.</string>
+    <string name="guide_card_2">Put the phone on a stand at the foot of the bed, plugged in.</string>
+    <string name="guide_card_3">Mark the bed and record back, left and right once.</string>
+    <string name="guide_card_4">When reminded, turn the patient and tap Yes. Nothing leaves this phone.</string>
+    <string name="guide_start_setup">Continue to setup</string>
+    <string name="guide_step_indicator">Step %1$d of %2$d</string>
+
+    <!-- Consent -->
+    <string name="consent_badge">BEFORE YOU BEGIN</string>
+    <string name="consent_title">Bedside turning companion</string>
+    <string name="consent_does_title">What Karvat does</string>
+    <string name="consent_does_body">Karvat watches posture from the bedside phone to remind caregivers when a scheduled turn is due and asks you to confirm each turn.</string>
+    <string name="consent_not_medical_title">Not a medical device</string>
+    <string name="consent_not_medical_body">Karvat is an assistive reminder tool, not a medical device. It does not diagnose conditions or replace clinical care plans or caregiver judgement.</string>
+    <string name="consent_privacy_title">On-device privacy only</string>
+    <string name="consent_privacy_body">All camera processing runs strictly on this phone. No images or video are recorded, saved to disk, or uploaded anywhere.</string>
+    <string name="consent_required_title">Patient consent required</string>
+    <string name="consent_required_body">Continuous camera monitoring requires the consent of the patient or their authorised representative.</string>
+    <string name="consent_checkbox">I have explained this to the patient or representative, obtained consent, and understand Karvat is not a medical device.</string>
+    <string name="consent_agree">I agree</string>
+
+    <!-- Help page -->
+    <string name="help_title">Help</string>
+    <string name="help_unclear_q">Why does it say Unclear?</string>
+    <string name="help_unclear_a">Karvat shows Unclear when lighting is too dim, a thick blanket hides the shoulders and hips, or the patient is partly out of view. An unclear view never resets the turning clock. Adjust the light or gently uncover the shoulders so Karvat can see safely.</string>
+    <string name="help_remind_q">Why did it remind me?</string>
+    <string name="help_remind_a">The scheduled interval since the last confirmed turn has ended. Only tapping Yes after you turn the patient resets the clock. You can also snooze briefly if the patient is being cared for right now.</string>
+    <string name="help_moved_q">I moved the phone</string>
+    <string name="help_moved_a">If the phone is picked up or tilted far, posture readings pause as Unclear so you do not get false alerts. Put the phone back in the same spot and tap Recalibrate, or tap View is fine, continue if the bed still fits inside the box.</string>
+    <string name="help_blocked_q">Camera blocked alert</string>
+    <string name="help_blocked_a">This fires when the lens is covered, the room is very dark, or someone stands between the phone and the bed. Clear the view or turn on a soft bedside lamp and the alert clears automatically.</string>
+    <string name="help_battery_heat_q">Battery and heat alerts</string>
+    <string name="help_battery_heat_a">Continuous camera monitoring works best plugged into a charger. If the phone gets hot, move it out of sunlight, remove the case, and Karvat will slow sampling automatically to protect the device.</string>
+
+    <!-- Postures -->
+    <string name="posture_supine">Back</string>
+    <string name="posture_left">Left side</string>
+    <string name="posture_right">Right side</string>
+    <string name="posture_side">Side</string>
+    <string name="posture_unclear">Unclear</string>
+    <string name="posture_no_person">No person</string>
+
+    <!-- Evidence labels -->
+    <string name="evidence_verified">Verified</string>
+    <string name="evidence_caregiver_only">Caregiver only</string>
+    <string name="evidence_auto_detected">Auto-detected</string>
+    <string name="evidence_detected_unconfirmed">Unconfirmed</string>
+    <string name="evidence_rejected">Rejected</string>
+    <string name="evidence_missed">Missed</string>
+
+    <!-- Care states -->
+    <string name="state_setup">Setup</string>
+    <string name="state_calibrating">Calibrating</string>
+    <string name="state_monitoring">Watching</string>
+    <string name="state_due">Turn due</string>
+    <string name="state_change_detected">Turn detected</string>
+    <string name="state_view_lost">View lost</string>
+    <string name="state_paused">Paused</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_monitoring">Monitoring</string>
+    <string name="notif_channel_reminders">Turn reminders</string>
+    <string name="notif_channel_problems">Problems</string>
+    <string name="notif_public_reminder">Karvat: reminder</string>
+    <string name="notif_public_open">Open app to view</string>
+    <string name="notif_watching_status">Karvat is watching · On %1$s · %2$s</string>
+    <string name="notif_next_turn_hours">next turn in %1$dh %2$dm</string>
+    <string name="notif_next_turn_mins">next turn in %1$dm</string>
+    <string name="notif_turn_due_now">turn due now</string>
+    <string name="notif_time_to_turn">Time to turn the patient</string>
+    <string name="notif_urgent_overdue">Urgent: turn overdue</string>
+    <string name="notif_open_to_record">Open Karvat to record the turn.</string>
+    <string name="notif_turn_detected_title">Turn to %1$s detected</string>
+    <string name="notif_turn_detected_body">Did you turn the patient?</string>
+    <string name="notif_allow_title">Allow notifications</string>
+    <string name="notif_allow_body">Karvat uses notifications to keep monitoring active and send turn reminders when your screen is locked.</string>
+    <string name="notif_reboot_stopped">Monitoring stopped — tap to resume</string>
+    <string name="notif_reboot_body">The phone restarted. Open Karvat to continue watching.</string>
+
+    <!-- Problem alerts -->
+    <string name="problem_phone_moved">Phone was moved — please recalibrate</string>
+    <string name="problem_phone_tilted">Phone tilted — please check the view</string>
+    <string name="problem_camera_dark">Camera is covered or too dark</string>
+    <string name="problem_camera_person">Someone is blocking the view of the patient</string>
+    <string name="problem_view_clear">View is clear again</string>
+    <string name="problem_not_charging">Phone is not charging</string>
+    <string name="problem_battery_low">Battery low (%1$d%%) — plug in charger</string>
+    <string name="problem_battery_urgent">Battery critical (%1$d%%) — plug in charger</string>
+    <string name="problem_too_hot">Phone is getting hot — move out of sun / remove case</string>
+    <string name="problem_thermal_critical">Phone is critically hot — cool it down now</string>
+    <string name="problem_clock_running">Clock still running</string>
+
+    <!-- Settings additions -->
+    <string name="settings_language_title">Language</string>
+    <string name="settings_voice_fallback">%1$s voice not installed — speaking English</string>
+    <string name="settings_voice_unavailable">Voice unavailable on this phone</string>
+    <string name="settings_keep_running_title">Keep Karvat running</string>
+    <string name="settings_keep_running_body">For iQOO / vivo phones, allow unrestricted background power use and auto-start so turning reminders continue when the screen locks.</string>
+    <string name="settings_mute_non_critical_title">Mute non-critical problem voice</string>
+    <string name="settings_mute_non_critical_body">Camera blocked and phone moved alerts always stay audible.</string>
+
+    <!-- Voice prompts -->
     <string name="tts_due">It\'s time to turn %1$s to the %2$s side.</string>
     <string name="tts_confirm">I think %1$s is now on the %2$s side. Please confirm on the screen.</string>
     <string name="tts_turn_detected">Turn detected to the %1$s side.</string>
     <string name="tts_recorded">Turn recorded. Next turn at %1$s.</string>
     <string name="tts_unclear">I can\'t see clearly. Please check on %1$s.</string>
     <string name="tts_snoozed">Reminder snoozed for %1$d minutes.</string>
-
+    <plurals name="snooze_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
     <string name="tts_side_left">left</string>
     <string name="tts_side_right">right</string>
     <string name="tts_side_back">back</string>
     <string name="tts_side_other">other</string>
     <string name="tts_test_sample">Karvat offline voice check. Reminders stay on this device.</string>
+
+    <!-- Accessibility / bed-corner nudge -->
+    <string name="corner_top_left">Top left</string>
+    <string name="corner_top_right">Top right</string>
+    <string name="corner_bottom_right">Bottom right</string>
+    <string name="corner_bottom_left">Bottom left</string>
+    <string name="corner_adjust_title">Fine-tune corner (no drag needed)</string>
+    <string name="cd_nudge_up">Move selected corner up</string>
+    <string name="cd_nudge_down">Move selected corner down</string>
+    <string name="cd_nudge_left">Move selected corner left</string>
+    <string name="cd_nudge_right">Move selected corner right</string>
+    <string name="cd_back_button">Go back</string>
+    <string name="cd_guide_illustration">Illustration for guide step %1$d</string>
 </resources>

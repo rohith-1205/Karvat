@@ -1,16 +1,177 @@
 <resources>
-    <!-- TODO: verify with a native speaker (all Tamil voice phrases below) -->
+    <string name="app_name">Karvat</string>
+
+    <!-- Common actions -->
+    <string name="action_next">அடுத்து</string>
+    <string name="action_skip">தவிர்</string>
+    <string name="action_back">பின்செல்</string>
+    <string name="action_cancel">ரத்து</string>
+    <string name="action_save">சேமி</string>
+    <string name="action_open">திற</string>
+    <string name="action_pause">நிறுத்து</string>
+    <string name="action_resume">தொடர்</string>
+    <string name="action_yes">ஆம்</string>
+    <string name="action_no">இல்லை</string>
+    <string name="action_yes_turned">ஆம், திருப்பினேன்</string>
+    <string name="action_allow">அனுமதி</string>
+    <string name="action_not_now">இப்போது வேண்டாம்</string>
+    <string name="action_got_it">புரிந்தது</string>
+    <string name="action_settings">அமைப்புகள்</string>
+    <string name="action_history">வரலாறு</string>
+    <string name="action_stats">புள்ளிவிவரம்</string>
+    <string name="action_help">உதவி</string>
+    <string name="action_recalibrate">மீண்டும் அமை</string>
+    <string name="action_check_view">காட்சியைப் பார்</string>
+    <string name="action_view_fine_continue">காட்சி சரி, தொடர்</string>
+    <string name="action_plug_in">சார்ஜர் இணை</string>
+    <string name="action_cool_down">குளிர வை</string>
+    <string name="action_open_tts_settings">குரல் அமைப்புகளைத் திற</string>
+    <string name="action_battery_settings">பேட்டரி அமைப்புகள்</string>
+    <string name="action_app_details">செயலி விவரம்</string>
+    <string name="action_how_to_use">Karvat பயன்படுத்துவது எப்படி</string>
+
+    <!-- Language names -->
+    <string name="lang_choose_title">உங்கள் மொழியைத் தேர்ந்தெடுக்கவும்</string>
+    <string name="lang_choose_subtitle">அமைப்புகளில் எப்போது வேண்டுமானாலும் மாற்றலாம்.</string>
+    <string name="lang_english">English</string>
+    <string name="lang_tamil">தமிழ்</string>
+    <string name="lang_hindi">हिन्दी</string>
+
+    <!-- First-time guide (4 cards) -->
+    <!-- TODO: native-speaker review -->
+    <string name="guide_card_1">நோயாளியைத் திருப்ப வேண்டிய நேரம் வந்ததும் Karvat நினைவூட்டும்.</string>
+    <string name="guide_card_2">ஃபோனை படுக்கையின் கால் பகுதியில் சார்ஜரில் இணைத்து ஸ்டாண்டில் வைக்கவும்.</string>
+    <string name="guide_card_3">படுக்கையைக் குறிக்கவும்; முதுகு, இடது, வலது ஆகியவற்றை ஒருமுறை பதிவு செய்யவும்.</string>
+    <string name="guide_card_4">நினைவூட்டும்போது நோயாளியைத் திருப்பி ஆம் என அழுத்தவும். இந்த ஃபோனை விட்டு எதுவும் வெளியே செல்லாது.</string>
+    <string name="guide_start_setup">அமைப்பைத் தொடங்கு</string>
+    <string name="guide_step_indicator">படி %1$d / %2$d</string>
+
+    <!-- Consent -->
+    <!-- TODO: native-speaker review (medical/consent wording) -->
+    <string name="consent_badge">தொடங்கும் முன்</string>
+    <string name="consent_title">படுக்கையறை திருப்பும் துணை</string>
+    <string name="consent_does_title">Karvat என்ன செய்கிறது</string>
+    <string name="consent_does_body">நேரம் வந்ததும் நோயாளியைத் திருப்ப நினைவூட்ட, படுக்கையறை ஃபோனிலிருந்து Karvat நிலையைப் பார்த்து ஒவ்வொரு திருப்பத்தையும் உறுதி செய்யக் கேட்கும்.</string>
+    <string name="consent_not_medical_title">இது மருத்துவக் கருவி அல்ல</string>
+    <string name="consent_not_medical_body">Karvat ஒரு உதவி நினைவூட்டல் மட்டுமே, மருத்துவக் கருவி அல்ல. இது நோய்களைக் கண்டறியாது; மருத்துவர் அறிவுரையையோ பராமரிப்பாளர் முடிவையோ மாற்றாது.</string>
+    <string name="consent_privacy_title">ஃபோனுக்குள் மட்டுமே தனியுரிமை</string>
+    <string name="consent_privacy_body">அனைத்து கேமரா செயல்பாடுகளும் இந்த ஃபோனிலேயே நடக்கும். படங்களோ வீடியோக்களோ சேமிக்கப்படுவதில்லை, வெளியே அனுப்பப்படுவதில்லை.</string>
+    <string name="consent_required_title">நோயாளி அனுமதி அவசியம்</string>
+    <string name="consent_required_body">தொடர்ந்து கேமரா கண்காணிக்க நோயாளி அல்லது அவரது பொறுப்பாளரின் அனுமதி தேவை.</string>
+    <string name="consent_checkbox">இதை நோயாளி அல்லது பொறுப்பாளரிடம் விளக்கி அனுமதி பெற்றுள்ளேன், Karvat மருத்துவக் கருவி அல்ல என்பதைப் புரிந்துகொண்டேன்.</string>
+    <string name="consent_agree">சம்மதிக்கிறேன்</string>
+
+    <!-- Help page -->
+    <!-- TODO: native-speaker review -->
+    <string name="help_title">உதவி</string>
+    <string name="help_unclear_q">ஏன் தெளிவில்லை என்று காட்டுகிறது?</string>
+    <string name="help_unclear_a">வெளிச்சம் குறைவாக இருந்தால், போர்வை தோள்கள்/இடுப்பை மறைத்தால், அல்லது நோயாளி முழுமையாகத் தெரியாவிட்டால் தெளிவில்லை என்று காட்டும். இதனால் கடிகாரம் மீட்டமைக்கப்படாது. வெளிச்சத்தைச் சரிசெய்யவும்.</string>
+    <string name="help_remind_q">ஏன் நினைவூட்டியது?</string>
+    <string name="help_remind_a">கடைசி உறுதிப்படுத்தப்பட்ட திருப்பத்திலிருந்து நிர்ணயிக்கப்பட்ட நேரம் முடிந்துவிட்டது. நோயாளியைத் திருப்பி ஆம் என அழுத்தினால் மட்டுமே கடிகாரம் மீட்டமைக்கப்படும்.</string>
+    <string name="help_moved_q">ஃபோனை நகர்த்திவிட்டேன்</string>
+    <string name="help_moved_a">ஃபோன் நகர்த்தப்பட்டாலோ சாய்ந்தாலோ தவறான எச்சரிக்கையைத் தவிர்க்க தெளிவில்லை எனக் காட்டும். அதே இடத்தில் வைத்து மீண்டும் அமைக்கவும் அல்லது காட்சி சரியாக இருந்தால் தொடர் என அழுத்தவும்.</string>
+    <string name="help_blocked_q">கேமரா மறைக்கப்பட்டுள்ளது எச்சரிக்கை</string>
+    <string name="help_blocked_a">கேமரா மூடப்பட்டிருந்தாலோ, அறை இருட்டாக இருந்தாலோ, அல்லது யாராவது நடுவில் நின்றாலோ இந்த எச்சரிக்கை வரும். காட்சியைத் தெளிவாக்கினால் தானாக நீங்கிவிடும்.</string>
+    <string name="help_battery_heat_q">பேட்டரி மற்றும் வெப்ப எச்சரிக்கைகள்</string>
+    <string name="help_battery_heat_a">சார்ஜரில் இணைத்துப் பயன்படுத்துவது சிறந்தது. ஃபோன் சூடானால் வெயிலிலிருந்து நகர்த்தி கவரை அகற்றவும்; Karvat தானாக வேகத்தைக் குறைக்கும்.</string>
+
+    <!-- Postures -->
+    <!-- TODO: native-speaker review -->
+    <string name="posture_supine">முதுகு</string>
+    <string name="posture_left">இடது பக்கம்</string>
+    <string name="posture_right">வலது பக்கம்</string>
+    <string name="posture_side">பக்கவாட்டு</string>
+    <string name="posture_unclear">தெளிவில்லை</string>
+    <string name="posture_no_person">ஆள் இல்லை</string>
+
+    <!-- Evidence labels -->
+    <!-- TODO: native-speaker review -->
+    <string name="evidence_verified">உறுதி செய்யப்பட்டது</string>
+    <string name="evidence_caregiver_only">பராமரிப்பாளர் மட்டும்</string>
+    <string name="evidence_auto_detected">தானியங்கி</string>
+    <string name="evidence_detected_unconfirmed">உறுதிப்படுத்தப்படவில்லை</string>
+    <string name="evidence_rejected">நிராகரிக்கப்பட்டது</string>
+    <string name="evidence_missed">தவறியது</string>
+
+    <!-- Care states -->
+    <string name="state_setup">அமைப்பு</string>
+    <string name="state_calibrating">அமைக்கிறது</string>
+    <string name="state_monitoring">கண்காணிக்கிறது</string>
+    <string name="state_due">திருப்பும் நேரம்</string>
+    <string name="state_change_detected">திருப்பம் தெரிந்தது</string>
+    <string name="state_view_lost">காட்சி இல்லை</string>
+    <string name="state_paused">நிறுத்தப்பட்டது</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_monitoring">கண்காணிப்பு</string>
+    <string name="notif_channel_reminders">திருப்பும் நினைவூட்டல்கள்</string>
+    <string name="notif_channel_problems">பிரச்சினைகள்</string>
+    <string name="notif_public_reminder">Karvat: நினைவூட்டல்</string>
+    <string name="notif_public_open">பார்க்க செயலியைத் திற</string>
+    <string name="notif_watching_status">Karvat பார்க்கிறது · %1$s · %2$s</string>
+    <string name="notif_next_turn_hours">அடுத்த திருப்பம் %1$dம %2$dநி</string>
+    <string name="notif_next_turn_mins">அடுத்த திருப்பம் %1$d நிமி</string>
+    <string name="notif_turn_due_now">இப்போது திருப்பவும்</string>
+    <string name="notif_time_to_turn">நோயாளியைத் திருப்பும் நேரம்</string>
+    <string name="notif_urgent_overdue">அவசரம்: திருப்பும் நேரம் தாண்டியது</string>
+    <string name="notif_open_to_record">திருப்பத்தைப் பதிவு செய்ய Karvat திற.</string>
+    <string name="notif_turn_detected_title">%1$s பக்கத் திருப்பம் தெரிந்தது</string>
+    <string name="notif_turn_detected_body">நோயாளியைத் திருப்பினீர்களா?</string>
+    <string name="notif_allow_title">அறிவிப்புகளை அனுமதி</string>
+    <string name="notif_allow_body">திரை பூட்டப்பட்டிருந்தாலும் கண்காணிக்கவும் நினைவூட்டவும் Karvat அறிவிப்புகளைப் பயன்படுத்துகிறது.</string>
+    <string name="notif_reboot_stopped">கண்காணிப்பு நின்றது — தொடர தட்டவும்</string>
+    <string name="notif_reboot_body">ஃபோன் மீண்டும் தொடங்கியது. தொடர்ந்து பார்க்க Karvat திற.</string>
+
+    <!-- Problem alerts -->
+    <string name="problem_phone_moved">ஃபோன் நகர்த்தப்பட்டது — மீண்டும் அமைக்கவும்</string>
+    <string name="problem_phone_tilted">ஃபோன் சாய்ந்துள்ளது — காட்சியைச் சரிபார்க்கவும்</string>
+    <string name="problem_camera_dark">கேமரா மறைந்துள்ளது அல்லது இருட்டாக உள்ளது</string>
+    <string name="problem_camera_person">யாரோ நோயாளியின் காட்சியை மறைக்கிறார்கள்</string>
+    <string name="problem_view_clear">காட்சி மீண்டும் தெளிவாக உள்ளது</string>
+    <string name="problem_not_charging">ஃபோன் சார்ஜ் ஆகவில்லை</string>
+    <string name="problem_battery_low">பேட்டரி குறைவு (%1$d%%) — சார்ஜர் இணை</string>
+    <string name="problem_battery_urgent">பேட்டரி மிகவும் குறைவு (%1$d%%) — உடனே சார்ஜ் செய்</string>
+    <string name="problem_too_hot">ஃபோன் சூடாகிறது — வெயிலிலிருந்து நகர்த்தி கவரை அகற்று</string>
+    <string name="problem_thermal_critical">ஃபோன் அதிக சூடாக உள்ளது — உடனே குளிர வை</string>
+    <string name="problem_clock_running">கடிகாரம் ஓடிக்கொண்டிருக்கிறது</string>
+
+    <!-- Settings additions -->
+    <string name="settings_language_title">மொழி</string>
+    <string name="settings_voice_fallback">%1$s குரல் இல்லை — ஆங்கிலத்தில் பேசுகிறது</string>
+    <string name="settings_voice_unavailable">இந்த ஃபோனில் குரல் இல்லை</string>
+    <string name="settings_keep_running_title">Karvat தொடர்ந்து இயங்க வை</string>
+    <string name="settings_keep_running_body">iQOO / vivo ஃபோன்களில் பின்னணி மின்சார அனுமதி மற்றும் auto-start அனுமதி வழங்கவும்.</string>
+    <string name="settings_mute_non_critical_title">முக்கியமற்ற பிரச்சினைக் குரலை அமைதிப்படுத்து</string>
+    <string name="settings_mute_non_critical_body">கேமரா மறைப்பு மற்றும் ஃபோன் நகர்வு குரல் எப்போதும் ஒலிக்கும்.</string>
+
+    <!-- Voice prompts -->
+    <!-- TODO: native-speaker review -->
     <string name="tts_due">%1$s ஐ %2$s பக்கமாக திருப்ப வேண்டிய நேரம் ஆகிவிட்டது.</string>
     <string name="tts_confirm">%1$s இப்போது %2$s பக்கத்தில் இருப்பதாகத் தெரிகிறது. திரையில் உறுதிப்படுத்தவும்.</string>
     <string name="tts_turn_detected">%1$s பக்கத்திற்கு திருப்பம் கண்டறியப்பட்டது.</string>
     <string name="tts_recorded">திருப்பம் பதிவு செய்யப்பட்டது. அடுத்த திருப்பம் %1$s மணிக்கு.</string>
     <string name="tts_unclear">தெளிவாகத் தெரியவில்லை. %1$s ஐ சரிபார்க்கவும்.</string>
     <string name="tts_snoozed">நினைவூட்டல் %1$d நிமிடங்களுக்கு ஒத்திவைக்கப்பட்டது.</string>
-
-    <!-- TODO: verify with a native speaker -->
+    <plurals name="snooze_minutes">
+        <item quantity="one">%d நிமிடம்</item>
+        <item quantity="other">%d நிமிடங்கள்</item>
+    </plurals>
     <string name="tts_side_left">இடது</string>
     <string name="tts_side_right">வலது</string>
-    <string name="tts_side_back">பின்புற</string>
+    <string name="tts_side_back">முதுகு</string>
     <string name="tts_side_other">மற்ற</string>
-    <string name="tts_test_sample">கர்வத் ஆஃப்லைன் குரல் சோதனை. நினைவூட்டல்கள் இந்த சாதனத்திலேயே இருக்கும்.</string>
+    <string name="tts_test_sample">Karvat ஆஃப்லைன் குரல் சோதனை. நினைவூட்டல்கள் இந்த ஃபோனிலேயே இருக்கும்.</string>
+
+    <!-- Accessibility / bed-corner nudge -->
+    <string name="corner_top_left">மேல் இடது</string>
+    <string name="corner_top_right">மேல் வலது</string>
+    <string name="corner_bottom_right">கீழ் வலது</string>
+    <string name="corner_bottom_left">கீழ் இடது</string>
+    <string name="corner_adjust_title">மூலையைச் சரிசெய் (இழுக்கத் தேவையில்லை)</string>
+    <string name="cd_nudge_up">தேர்ந்தெடுத்த மூலையை மேலே நகர்த்து</string>
+    <string name="cd_nudge_down">தேர்ந்தெடுத்த மூலையைக் கீழே நகர்த்து</string>
+    <string name="cd_nudge_left">தேர்ந்தெடுத்த மூலையை இடப்பக்கம் நகர்த்து</string>
+    <string name="cd_nudge_right">தேர்ந்தெடுத்த மூலையை வலப்பக்கம் நகர்த்து</string>
+    <string name="cd_back_button">பின்செல்</string>
+    <string name="cd_guide_illustration">வழிகாட்டி படம் %1$d</string>
 </resources>

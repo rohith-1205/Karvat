@@ -5,7 +5,9 @@ import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -50,11 +52,14 @@ import karvat.app.ui.CalibrateRoute
 import karvat.app.ui.CarePlanScreen
 import karvat.app.ui.ConsentScreen
 import karvat.app.ui.DebugPoseRoute
+import karvat.app.ui.HelpScreen
 import karvat.app.ui.HistoryScreen
 import karvat.app.ui.InputSourcePolicy
 import karvat.app.ui.MonitorRoute
 import karvat.app.ui.NewPatientCalibrationChoiceScreen
+import karvat.app.ui.OnboardingGuideScreen
 import karvat.app.ui.SettingsScreen
+import karvat.app.platform.VoiceLanguage
 import karvat.app.ui.StatsScreen
 import karvat.app.ui.SwitchPatientScreen
 import karvat.app.ui.theme.KarvatTheme
@@ -63,11 +68,19 @@ import karvat.core.model.CarePlan
 import karvat.core.model.Posture
 import kotlinx.coroutines.launch
 
+private fun voiceLanguageForTag(tag: String): VoiceLanguage = when (tag) {
+    "ta" -> VoiceLanguage.TAMIL
+    "hi" -> VoiceLanguage.HINDI
+    else -> VoiceLanguage.ENGLISH
+}
+
 private enum class AppSubScreen {
     NONE,
     HISTORY,
     STATS,
     SETTINGS,
+    HELP,
+    GUIDE,
     CARE_PLAN,
     CALIBRATE,
     POSE_DEBUG,
@@ -79,7 +92,7 @@ private enum class AppSubScreen {
     NEW_PATIENT_CAL_CHOICE
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val bgArgb = AndroidColor.rgb(0x07, 0x0B, 0x14)
@@ -127,7 +140,31 @@ private fun KarvatAppRoot(
         return
     }
 
+    // Default first launch explicitly to English even if the phone system locale is different.
+    LaunchedEffect(prefs.hasChosenLanguage, prefs.appLanguageTag) {
+        val targetTag = if (prefs.hasChosenLanguage) prefs.appLanguageTag else "en"
+        val currentTags = AppCompatDelegate.getApplicationLocales().toLanguageTags()
+        if (currentTags != targetTag) {
+            AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(targetTag))
+        }
+    }
+
     when {
+        !prefs.hasCompletedGuide -> {
+            OnboardingGuideScreen(
+                selectedLanguageTag = prefs.appLanguageTag,
+                onSelectLanguage = { tag ->
+                    scope.launch {
+                        preferencesStore.setAppLanguageTag(tag)
+                        preferencesStore.setVoiceLanguage(voiceLanguageForTag(tag))
+                        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tag))
+                    }
+                },
+                onComplete = {
+                    scope.launch { preferencesStore.markGuideCompleted() }
+                }
+            )
+        }
         !prefs.hasConsent -> {
             ConsentScreen(
                 onAccept = {
@@ -179,7 +216,7 @@ private fun MainMonitorFlow(
     repository: KarvatRepository
 ) {
     val scope = rememberCoroutineScope()
-    val activity = LocalContext.current as ComponentActivity
+    val activity = LocalContext.current as AppCompatActivity
     val lifecycleOwner = LocalLifecycleOwner.current
     val appContext = activity.applicationContext
     val monitorViewModel = remember(activity) {
@@ -366,6 +403,16 @@ private fun MainMonitorFlow(
             onToggleMuteNonCriticalProblemVoice = { muted ->
                 scope.launch { preferencesStore.setMuteNonCriticalProblemVoice(muted) }
             },
+            appLanguageTag = prefs.appLanguageTag,
+            onSelectAppLanguage = { tag ->
+                scope.launch {
+                    preferencesStore.setAppLanguageTag(tag)
+                    preferencesStore.setVoiceLanguage(voiceLanguageForTag(tag))
+                    AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tag))
+                }
+            },
+            onOpenGuide = { subScreen = AppSubScreen.GUIDE },
+            onOpenHelp = { subScreen = AppSubScreen.HELP },
             profiles = prefs.profiles,
             activePatientId = prefs.activePatientId,
             onSwitchPatient = {
@@ -408,6 +455,20 @@ private fun MainMonitorFlow(
             onOpenDataset = { subScreen = AppSubScreen.DATASET },
             onOpenTrials = { subScreen = AppSubScreen.TRIALS },
             onBack = { subScreen = AppSubScreen.NONE }
+        )
+        AppSubScreen.HELP -> HelpScreen(
+            onBack = { subScreen = AppSubScreen.SETTINGS }
+        )
+        AppSubScreen.GUIDE -> OnboardingGuideScreen(
+            selectedLanguageTag = prefs.appLanguageTag,
+            onSelectLanguage = { tag ->
+                scope.launch {
+                    preferencesStore.setAppLanguageTag(tag)
+                    preferencesStore.setVoiceLanguage(voiceLanguageForTag(tag))
+                    AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tag))
+                }
+            },
+            onComplete = { subScreen = AppSubScreen.SETTINGS }
         )
         AppSubScreen.CARE_PLAN -> CarePlanScreen(
             existingPlan = prefs.carePlan,

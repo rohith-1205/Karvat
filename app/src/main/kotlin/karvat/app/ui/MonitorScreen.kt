@@ -69,7 +69,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -323,7 +325,9 @@ fun MonitorScreen(
                 // One-time guide card for iQOO/vivo background power & auto-start settings.
                 if (!hasSeenKeepRunningGuide) {
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Assertive },
                         shape = RoundedCornerShape(18.dp),
                         color = SurfaceElevated,
                         border = BorderStroke(1.dp, Mint.copy(alpha = 0.65f))
@@ -386,7 +390,9 @@ fun MonitorScreen(
                         ProblemSeverity.INFO -> PostureSky
                     }
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Assertive },
                         shape = RoundedCornerShape(18.dp),
                         color = accent.copy(alpha = 0.16f),
                         border = BorderStroke(1.5.dp, accent)
@@ -451,7 +457,9 @@ fun MonitorScreen(
 
                 if (permissionMissing && sourceMode == InputSourceMode.CAMERA) {
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Assertive },
                         shape = RoundedCornerShape(18.dp),
                         color = CoralAlert.copy(alpha = 0.16f),
                         border = BorderStroke(1.5.dp, CoralAlert)
